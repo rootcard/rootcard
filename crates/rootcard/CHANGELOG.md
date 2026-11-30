@@ -4,6 +4,8 @@ All notable changes to this package are recorded here.
 
 ## Unreleased
 
+## 0.3.6 - 2026-11-30
+
 - The workspace lock file moves `curve25519-dalek` (under `ed25519-dalek` and `x25519-dalek`) to 5.1.0 for
   RUSTSEC-2026-0620, a scalar multiplication bug in the AVX-512 backend. rootcard does not select that backend, but a
   build with `-C target-cpu=native` on an AVX-512 machine could. Applications should run
