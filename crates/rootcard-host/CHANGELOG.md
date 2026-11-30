@@ -4,6 +4,10 @@ All notable changes to this package are recorded here.
 
 ## Unreleased
 
+## 0.3.6 - 2026-11-30
+
+No changes.
+
 ## 0.3.5 - 2026-11-15
 
 - `UsernamePolicy::DEFAULT` has `min: 2` (was 3), so a host with the default policy registers usernames of 2
