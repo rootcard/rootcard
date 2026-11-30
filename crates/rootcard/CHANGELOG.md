@@ -4,6 +4,11 @@ All notable changes to this package are recorded here.
 
 ## Unreleased
 
+- The workspace lock file moves `curve25519-dalek` (under `ed25519-dalek` and `x25519-dalek`) to 5.1.0 for
+  RUSTSEC-2026-0620, a scalar multiplication bug in the AVX-512 backend. rootcard does not select that backend, but a
+  build with `-C target-cpu=native` on an AVX-512 machine could. Applications should run
+  `cargo update -p curve25519-dalek` too.
+
 ## 0.3.5 - 2026-11-15
 
 - `id::default_username_policy` accepts usernames of 2 characters: the default policy ([USR-3]) is now 2 to 20
