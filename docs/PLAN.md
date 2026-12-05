@@ -385,12 +385,24 @@ publishing part was first met by `0.1.0` and has held for every release since.
 
 ## Later
 
-- Passkeys (WebAuthn PRF) as a lock type
+- Key tool flows as a library, before the key tool gains commands (links, sign-in): the flows of `rootcard-cli`
+  ([KT-2]–[KT-8]: gathering the newest log, minting and submitting instances, unlocking with the recovery lock, host
+  resolution) are written into `crates/rootcard-cli/src/main.rs` together with the terminal, files and HTTP. Move them
+  into a library target of `rootcard-cli` that takes HTTP, time, random bytes and prompts as parameters, as the core
+  does (AGENTS.md rule 4), so they are tested without a terminal and a later front end reuses them instead of a third
+  copy of the flows. No new published crate and no new dependency
+- Passkeys (WebAuthn PRF) as a lock type. Browsers are the natural place for it; a native client needs a
+  platform-specific WebAuthn API per operating system
 - Sign-in at other services (relying parties): the flow, the `rootcard/signin/v1` label and `rootcard signin` in the key
-  tool, from [proposals/signin.md](proposals/signin.md); an agent for other command line programs after that
+  tool, from [proposals/signin.md](proposals/signin.md); an agent for other command line programs after that. A
+  native signer (the agent, or the wallet of proposals/signin.md §8) is the only kind of desktop program planned: it
+  needs a resident process, which neither the CLI nor `keytool.html` has, and it would also be the signed client of
+  AR2. It needs its own decision and threats (what local programs may ask it for, an unlocked session held in memory)
 - Linked accounts in the key tool and pages: `rootcard link add|remove|check` (needs a session at the home to publish
   the profile, and a DNS TXT resolver, which is a new dependency or a DNS-over-HTTPS resolver to choose), a links panel
-  in `keytool.html`, and optionally identity pages in `rootcard-host` that check links server side under [LNK-9]. More
+  in `keytool.html`, and optionally identity pages in `rootcard-host` that check links server side under [LNK-9]. The
+  CLI comes first: it is not limited by CORS, so it checks every descriptor, while a page opened from `file://` checks
+  only services that answer browsers cross-origin and shows the rest as not checked (proposals/links.md §6). More
   services as descriptors only (GitLab, Codeberg, Bluesky; Mastodon needs a new field type, proposals/links.md §5.5)
 - Standard profile keys (a display name, a small avatar image) with display rules: raster images only, never SVG or
   URLs to load (SPEC [DAT-8] needs a clarification for images)
@@ -403,3 +415,11 @@ publishing part was first met by `0.1.0` and has held for every release since.
 - Post-quantum key types (ML-DSA, ML-KEM) by new type tags
 - Federation of public logs between hosts
 - First application: Xigna (its integration plan is in the Xigna repository)
+
+**Considered and not planned: a desktop key tool** (a GUI application beside the CLI and `keytool.html`, with the same
+operations). Evaluated and set aside. What it would gain over the page (no browser extensions or tabs near the
+recovery key, real zeroization instead of the page's garbage-collected copies (THREAT_MODEL.md T31), no CORS, native
+Argon2id) the CLI already has. Its costs are lasting: code signing and notarization for every platform (long-lived
+signing keys in CI, which AGENTS.md rule 6 avoids for publishing; unsigned builds teach users to click past warnings,
+T20), a GUI stack of hundreds of crates outside the dependency budget (ARCHITECTURE.md §5), and a third implementation
+of the key tool flows to keep in step with the other two. Revisit only together with the native signer above.
