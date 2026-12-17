@@ -250,8 +250,9 @@ and side channels on the user's device beyond constant-time comparisons ([IMP-4]
   that changes hands confirms a link that a stale profile still lists. *Advice:* remove links before letting a domain
   expire.
 - **AR16: DNS answers without DNSSEC** can be forged by an attacker on the verifier's path or at its resolver, and a
-  browser verifier reads DNS through a DNS-over-HTTPS resolver it trusts. Verifiers show the resolver and whether
-  DNSSEC was validated.
+  browser verifier reads DNS through a DNS-over-HTTPS resolver it trusts. So does the CLI key tool (Cloudflare's by
+  default, `--dns-resolver` to choose another): the resolver can forge an answer for a domain without DNSSEC. Verifiers
+  show the resolver and whether DNSSEC was validated.
 - **AR17: Stale profiles and link privacy.** A verifier that cannot reach the home may show a link from an older profile
   the owner has since changed (DAT-9); the owner removes the token too, which ends the link for every check. Links are
   public and link the identity to the external accounts; each check tells the service the viewer's address and that

@@ -233,7 +233,7 @@ Few dependencies, each justified (AGENTS.md rule 6). The budget:
 | `rootcard` (always) | `ed25519-dalek`, `sha2`, `hkdf` (for `derive_recovery_keys`), `zeroize` |
 | `rootcard` (`vault`) | + `x25519-dalek`, `aes-gcm`, `argon2`, `unicode-normalization` (passwords only, SPEC [LCK-7]) |
 | `rootcard-host` | `rootcard` without `vault`, `zeroize`; random bytes and time come from the application |
-| `rootcard-cli` | `rootcard`, `getrandom`, `zeroize`, `ureq` with `rustls` (HTTPS to hosts), `rpassword` (no-echo input) |
+| `rootcard-cli` | `rootcard`, `zeroize`; with the default feature `cli` (the binary) also `getrandom`, `ureq` with `rustls` (HTTPS to hosts, linked services and a DNS-over-HTTPS resolver; DNS messages are written and read by the library itself, no resolver crate) and `rpassword` (no-echo input) |
 | `packages/rootcard` | none (WebCrypto, `String.prototype.normalize`; own Argon2id and BLAKE2b) |
 | `crates/rootcard-host/examples/host.rs` (not published) | `getrandom` (development dependency) |
 | `tests/browser` (not published, CI only) | `playwright` at an exact version, installed in the CI job only: the vectors and `keytool.html` in Chromium, Firefox and WebKit |

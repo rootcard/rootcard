@@ -8,6 +8,14 @@ All notable changes to this package are recorded here.
   resolution, SPEC [KT-2]–[KT-8] and [HST-23]) move from the binary into a library target, `rootcard_cli`, that takes
   HTTP (the `Transport` trait), the time and random bytes as parameters. The binary is a front end on it and behaves as
   before. The library serves the key tool and later front ends; its API is not stable and may change in any release.
+- `rootcard link check|token|add|remove`: check the identity's linked accounts (SPEC §12.3) now, print the link
+  token, and add or remove a link in the public profile with a password session at the primary host (low power, no
+  recovery key). `add` checks the link first and refuses to publish one that does not check unless `--unchecked` is
+  given; both write the updated account file back. DNS is read over DNS-over-HTTPS (RFC 8484) from
+  `--dns-resolver` (default `https://cloudflare-dns.com/dns-query`), and each DNS check shows the resolver and
+  whether it validated DNSSEC. Linked services are read under [LNK-9]: HTTPS, no redirects, no cookies, 64 KiB, 10 s.
+- The library's HTTP, prompt and random-generator dependencies are behind the default feature `cli`, which the binary
+  requires. The `Transport` trait gains a bearer token on `call`, and `link_get` and `dns_query`.
 - New tests drive the flows without a terminal or a network (`tests/flows.rs`): the card is saved before a
   registration or a rotation is sent, nothing is sent when it cannot be saved, and a fork stops `gather`.
 

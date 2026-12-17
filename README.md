@@ -214,8 +214,8 @@ Planned (details in [docs/PLAN.md](docs/PLAN.md)):
 - **Before 1.0:** getting-started guides and an external review. The Rust parsers, verifiers and host router are
   fuzzed in CI, and the JS core is tested against the Rust core on mutated inputs ([fuzz/](fuzz/README.md)).
 - **Sign-in at other services:** the relying-party flow and `rootcard signin` ([proposal](docs/proposals/signin.md)).
-- **Linked accounts in the key tool:** `rootcard link` and a links panel in `keytool.html`. The format and both cores
-  already check links to GitHub accounts and domains (SPEC §12.3, [CONCEPTS.md §6](docs/CONCEPTS.md)).
+- **Linked accounts in `keytool.html`:** a links panel. The format and both cores check links to GitHub accounts and
+  domains (SPEC §12.3, [CONCEPTS.md §6](docs/CONCEPTS.md)), and the CLI key tool checks and edits them (`rootcard link`).
 - **Standard profile keys** such as a display name and a small avatar image, with safe display rules.
 - **Passkeys** as a lock type, for phishing resistance.
 - **Host helpers for JavaScript servers.**

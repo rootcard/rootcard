@@ -5,8 +5,12 @@
 
 use rootcard::account::InstanceMode;
 use rootcard::json::{Value, canonical, parse_json};
+use rootcard::links::{LINKS_KEY, Link, link_token};
 use rootcard::testing::TestRandom;
-use rootcard_cli::{Env, NewAt, R, Sources, Transport, current_vault, gather, new_identity, rotate, submit_instance};
+use rootcard_cli::{
+    DEFAULT_DNS_RESOLVER, Env, NewAt, R, Sources, Transport, check_links, current, current_vault, editable_links,
+    gather, new_identity, publish_links, rotate, sign_in, sign_out, submit_instance,
+};
 use rootcard_host::http::{Request, route};
 use rootcard_host::store::{MemoryChallengeStore, MemoryIdentityStore, MemorySessionStore};
 use rootcard_host::{Host, HostConfig, RealmConfig, UsernamePolicy};
@@ -18,10 +22,16 @@ type TestHost = Host<MemoryIdentityStore, MemoryChallengeStore, MemorySessionSto
 const T0: i64 = 1_800_000_000;
 const PASSWORD: &str = "correct horse battery staple";
 
-/// Hosts by base URL, and a log of `METHOD path` for every request and every saved card, in order.
+/// A DNS name, its TXT record (a list of strings) and the AD flag of the answer.
+type Txt = (String, Vec<Vec<u8>>, bool);
+
+/// Hosts by base URL, and a log of `METHOD path` for every request and every saved card, in order. `pages` and `txt`
+/// stand in for linked services ([LNK-9]) and DNS: a URL's body, and a DNS name's TXT records and AD flag.
 struct Net {
     hosts: Vec<(String, TestHost)>,
     events: RefCell<Vec<String>>,
+    pages: RefCell<Vec<(String, Vec<u8>)>>,
+    txt: RefCell<Vec<Txt>>,
 }
 
 impl Net {
@@ -52,6 +62,8 @@ impl Net {
         Net {
             hosts,
             events: RefCell::new(Vec::new()),
+            pages: RefCell::new(Vec::new()),
+            txt: RefCell::new(Vec::new()),
         }
     }
 
@@ -65,17 +77,19 @@ impl Net {
 }
 
 impl Transport for Net {
-    fn call(&self, method: &str, url: &str, body: Option<&Value>) -> R<(u16, Value)> {
+    fn call(&self, method: &str, url: &str, body: Option<&Value>, bearer: Option<&str>) -> R<(u16, Value)> {
         let (base, host) = self
             .hosts
             .iter()
             .find(|(b, _)| url.starts_with(b.as_str()))
             .ok_or_else(|| format!("{url}: no such host"))?;
         let path = url[base.len()..].to_string();
-        self.log(format!("{method} {path}"));
+        let session = if bearer.is_some() { " (session)" } else { "" };
+        self.log(format!("{method} {path}{session}"));
         let req = Request {
             method: method.into(),
             path,
+            bearer: bearer.map(str::to_string),
             body: body.map(canonical).unwrap_or_default(),
             ..Request::default()
         };
@@ -88,6 +102,53 @@ impl Transport for Net {
     fn pointer(&self, _url: &str) -> R<Option<Vec<u8>>> {
         Ok(None)
     }
+
+    fn link_get(&self, url: &str) -> Option<Vec<u8>> {
+        self.log(format!("link GET {url}"));
+        self.pages
+            .borrow()
+            .iter()
+            .find(|(u, _)| u == url)
+            .map(|(_, b)| b.clone())
+    }
+
+    fn dns_query(&self, resolver: &str, query: &[u8]) -> Option<Vec<u8>> {
+        let name = question_name(query);
+        self.log(format!("DNS {resolver} {name}"));
+        let txt = self.txt.borrow();
+        let (_, strings, ad) = txt.iter().find(|(n, _, _)| *n == name)?;
+        Some(dns_answer(query, std::slice::from_ref(strings), *ad))
+    }
+}
+
+/// The name a DNS query asks for (RFC 1035 §4.1.2), dotted.
+fn question_name(q: &[u8]) -> String {
+    let mut at = 12;
+    let mut labels = Vec::new();
+    while q[at] != 0 {
+        let n = q[at] as usize;
+        labels.push(String::from_utf8(q[at + 1..at + 1 + n].to_vec()).unwrap());
+        at += 1 + n;
+    }
+    labels.join(".")
+}
+
+/// A DNS answer to `query` with one TXT record per entry of `records`, owner names compressed to the question.
+fn dns_answer(query: &[u8], records: &[Vec<Vec<u8>>], ad: bool) -> Vec<u8> {
+    let mut a = query.to_vec();
+    a[2] = 0x81;
+    a[3] = 0x80 | if ad { 0x20 } else { 0 };
+    a[6..8].copy_from_slice(&(records.len() as u16).to_be_bytes());
+    for strings in records {
+        let rdata: Vec<u8> = strings
+            .iter()
+            .flat_map(|s| std::iter::once(s.len() as u8).chain(s.iter().copied()))
+            .collect();
+        a.extend_from_slice(&[0xc0, 0x0c, 0, 16, 0, 1, 0, 0, 1, 0x2c]);
+        a.extend_from_slice(&(rdata.len() as u16).to_be_bytes());
+        a.extend_from_slice(&rdata);
+    }
+    a
 }
 
 fn with_env<T>(net: &Net, seed: &[u8], f: impl FnOnce(&mut Env<'_>) -> T) -> T {
@@ -105,6 +166,11 @@ fn with_env<T>(net: &Net, seed: &[u8], f: impl FnOnce(&mut Env<'_>) -> T) -> T {
 
 /// A new identity registered at `url`; returns its card.
 fn registered(net: &Net, url: &str) -> Value {
+    registered_with_file(net, url).0
+}
+
+/// A new identity registered at `url`; returns its card and its account file.
+fn registered_with_file(net: &Net, url: &str) -> (Value, Value) {
     with_env(net, b"flows-new", |env| {
         let mut password = |_: &str| Ok(Zeroizing::new(PASSWORD.to_string()));
         let at = NewAt::Host {
@@ -116,7 +182,8 @@ fn registered(net: &Net, url: &str) -> Value {
             net.log("saved card".into());
             Ok(())
         };
-        new_identity(env, "global", "Astra", at, &mut save).unwrap().card
+        let n = new_identity(env, "global", "Astra", at, &mut save).unwrap();
+        (n.card, n.file)
     })
 }
 
@@ -232,5 +299,105 @@ fn rotate_sends_nothing_until_the_new_card_is_saved() {
             .log
             .len(),
         3
+    );
+}
+
+fn dns_link(name: &str) -> Link {
+    Link {
+        service: "dns".into(),
+        name: name.into(),
+        uid: None,
+        reference: None,
+    }
+}
+
+#[test]
+fn links_are_published_with_a_password_session_and_checked() {
+    let net = Net::new(&["https://a.example"]);
+    let (_, file) = registered_with_file(&net, "https://a.example");
+    let cur = with_env(&net, b"l0", |env| current(env, ("a.json", &file), &[])).unwrap();
+    let account = cur.state.account.clone();
+    let token = link_token(&account).unwrap().into_bytes();
+    assert!(editable_links(cur.public.as_ref()).unwrap().is_empty());
+
+    // [LGN-1], [LNK-4]: a password session (no recovery key) publishes the links in a profile at the next rev.
+    let wrong = with_env(&net, b"l1", |env| {
+        sign_in(env, &cur, None, "not the password").map(|_| ())
+    });
+    let wrong = wrong.unwrap_err();
+    assert!(wrong.starts_with("wrong password for the slot Laptop"), "{wrong}");
+    let links = vec![
+        dns_link("example.org"),
+        dns_link("example.net"),
+        dns_link("example.com"),
+    ];
+    let exported = with_env(&net, b"l2", |env| {
+        let s = sign_in(env, &cur, Some("Laptop"), PASSWORD).unwrap();
+        let f = publish_links(env, &cur, &s, &links).unwrap();
+        sign_out(env, &s);
+        f
+    });
+    assert!(net.sent("PUT /v0/session/public (session)").is_some());
+    assert!(net.sent("POST /v0/session/logout (session)").is_some());
+    assert_eq!(net.sent("recovery"), None, "[PWR-3] links need no recovery key");
+
+    // The exported account file holds the new profile, and so does the host.
+    let cur = with_env(&net, b"l3", |env| current(env, ("a.json", &exported), &[])).unwrap();
+    let p = cur.public.clone().unwrap();
+    assert_eq!(editable_links(Some(&p)).unwrap(), links);
+
+    // [LNK-9], [LNK-10]: one verified with DNSSEC, one without the token, one that does not resolve.
+    net.txt.borrow_mut().push((
+        "_rootcard.example.org".into(),
+        vec![b"x ".to_vec(), token.clone()],
+        true,
+    ));
+    net.txt.borrow_mut().push((
+        "_rootcard.example.net".into(),
+        vec![b"rootcard:someone-else".to_vec()],
+        false,
+    ));
+    let checks = with_env(&net, b"l4", |env| {
+        check_links(env, &account, &p.data, DEFAULT_DNS_RESOLVER)
+    })
+    .unwrap();
+    let results: Vec<_> = checks
+        .iter()
+        .map(|c| (c.result.map_err(|e| e.code()), c.dnssec))
+        .collect();
+    assert_eq!(
+        results,
+        vec![
+            (Ok(()), Some(true)),
+            (Err("token_missing"), Some(false)),
+            (Err("fetch_failed"), None)
+        ]
+    );
+    assert_eq!(checks[0].display.as_deref(), Some("https://example.org/"));
+    assert!(
+        net.sent(&format!("DNS {DEFAULT_DNS_RESOLVER} _rootcard.example.org"))
+            .is_some()
+    );
+    assert!(
+        with_env(&net, b"l5", |env| check_links(
+            env,
+            &account,
+            &p.data,
+            "http://dns.example"
+        ))
+        .is_err()
+    );
+
+    // Removing all links removes the key; a stale profile is refused by the host ([DAT-3]).
+    with_env(&net, b"l6", |env| {
+        let s = sign_in(env, &cur, None, PASSWORD).unwrap();
+        publish_links(env, &cur, &s, &[]).unwrap();
+        let again = publish_links(env, &cur, &s, &links[..1]).unwrap_err();
+        assert!(again.contains("stale_rev"), "{again}");
+    });
+    let cur = with_env(&net, b"l7", |env| current(env, ("a.json", &exported), &[])).unwrap();
+    assert!(
+        !cur.public.unwrap().data.get(LINKS_KEY).is_some(),
+        "the host's newer profile wins over the file's"
     );
 }

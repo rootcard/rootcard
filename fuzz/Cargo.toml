@@ -16,6 +16,7 @@ members = ["."]
 [dependencies]
 libfuzzer-sys = "0.4.13"
 rootcard = { path = "../crates/rootcard" }
+rootcard-cli = { path = "../crates/rootcard-cli", default-features = false }
 rootcard-host = { path = "../crates/rootcard-host" }
 zeroize = { version = "1.9.1", default-features = false }
 
