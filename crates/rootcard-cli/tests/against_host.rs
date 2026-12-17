@@ -281,3 +281,88 @@ fn new_rotate_and_restore_against_a_host() {
     assert_eq!(field(&locks, "locks").as_array().unwrap().len(), 1);
     assert_eq!(home_urls(&host, &account), [url.as_str(), url.as_str()]);
 }
+
+#[test]
+fn links_against_a_host() {
+    let (host, origin, _) = start_host();
+    let dir = scratch("links");
+    rootcard(&[
+        "new",
+        "--realm",
+        "global",
+        "--username",
+        "Astra",
+        "--host",
+        &origin,
+        "--dir",
+        s(&dir),
+    ]);
+    let file = one(&dir, ".rootcard.json");
+    let account = field(&parse_json(&std::fs::read(&file).unwrap()).unwrap(), "account")
+        .as_str()
+        .unwrap()
+        .to_string();
+    let out = rootcard(&["link", "token", "--account", s(&file)]);
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).trim(),
+        format!("rootcard:{account}")
+    );
+
+    // No resolver answers here: the check fails, and without --unchecked nothing is published ([LNK-4]).
+    let resolver = "https://127.0.0.1:9/dns-query";
+    let add = |extra: &[&str]| {
+        let mut args = vec![
+            "link",
+            "add",
+            "--account",
+            s(&file),
+            "--service",
+            "dns",
+            "--name",
+            "example.org",
+            "--dns-resolver",
+            resolver,
+        ];
+        args.extend_from_slice(extra);
+        Command::new(env!("CARGO_BIN_EXE_rootcard"))
+            .args(&args)
+            .env("ROOTCARD_PASSWORD", PASSWORD)
+            .output()
+            .unwrap()
+    };
+    let refused = add(&[]);
+    assert!(!refused.status.success());
+    assert!(String::from_utf8_lossy(&refused.stdout).contains("not checked: fetch_failed"));
+    let links = |host: &TestHost| {
+        let (s, p) = get(host, &format!("/id/{account}/public"));
+        (s == 200)
+            .then(|| field(&p, "data").as_object().unwrap().get("user.links").cloned())
+            .flatten()
+    };
+    assert_eq!(links(&host), None);
+
+    // With --unchecked: published with a password session over HTTP (the bearer token), and the account file is
+    // rewritten with the new profile.
+    let added = add(&["--unchecked"]);
+    assert!(added.status.success(), "{}", String::from_utf8_lossy(&added.stderr));
+    let published = links(&host).unwrap();
+    let saved = parse_json(&std::fs::read(&file).unwrap()).unwrap();
+    let saved = field(field(field(&saved, "public"), "data"), "user.links").clone();
+    assert_eq!(saved, published);
+    let out = rootcard(&["link", "check", "--account", s(&file), "--dns-resolver", resolver]);
+    assert!(String::from_utf8_lossy(&out.stdout).contains("dns example.org: not checked"));
+
+    // Removing it removes the key and reminds the user of the token.
+    let out = rootcard(&[
+        "link",
+        "remove",
+        "--account",
+        s(&file),
+        "--service",
+        "dns",
+        "--name",
+        "EXAMPLE.org",
+    ]);
+    assert!(String::from_utf8_lossy(&out.stderr).contains("Also remove the token"));
+    assert_eq!(links(&host), None);
+}

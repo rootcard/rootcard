@@ -74,7 +74,18 @@ audit of the cores. The findings are about the plan and the site.
    send" ([CLT-1], [KT-5]) is the library's and is tested in `tests/flows.rs` without a terminal. `main.rs` keeps
    arguments, prompts, files, `ureq` and printing. No new crate and no new dependency; the library is documented as
    unstable.
-4. [ ] Then `rootcard link add|remove|check` in the CLI (Later), which needs a decision on the DNS TXT resolver first.
+4. [x] Then `rootcard link add|remove|check` in the CLI (Later), which needs a decision on the DNS TXT resolver first.
+   Decided by the owner's rule "lowest risk and most stable over time; a crate only with few or no dependencies":
+   DNS is read over DNS-over-HTTPS (RFC 8484, wire format) through the HTTPS client the key tool already has, with a
+   small query writer and answer reader in `rootcard_cli` (`dns_query_message`, `parse_dns_txt`: bounds-checked, names
+   skipped and never decompressed, unit tests, random mutation and the `links` fuzz target). No new crate: the crates
+   that were looked at pull in a resolver stack or do not give TXT strings as raw bytes. The default resolver is
+   Cloudflare's (`--dns-resolver` changes it), and every DNS check shows the resolver and whether it validated DNSSEC
+   (AR16). `rootcard link check|token|add|remove` sign in at the primary host with a password ([FET-1], [LGN-1]; low
+   power, [LNK-4]), publish `user.links` with `links_value` in a profile at the next `rev`, check a new link before
+   publishing (`--unchecked` to publish anyway), say that links are public, and after a removal ask the user to remove
+   the token. SPEC [KT-1] now names the linked services and the resolver as requests the user asks for. The library's
+   HTTP-free dependencies are split from the binary's by a default feature `cli`.
 
 **Open for the owner:** D2 and D3 (names on the registries), D6 (response times and disclosure policy), the Argon2id
 timing on a mid-range phone (phase 2), the external review, freezing `/v0` as `/v1`, and which Later items are in
@@ -436,11 +447,10 @@ publishing part was first met by `0.1.0` and has held for every release since.
   native signer (the agent, or the wallet of proposals/signin.md §8) is the only kind of desktop program planned: it
   needs a resident process, which neither the CLI nor `keytool.html` has, and it would also be the signed client of
   AR2. It needs its own decision and threats (what local programs may ask it for, an unlocked session held in memory)
-- Linked accounts in the key tool and pages: `rootcard link add|remove|check` (needs a session at the home to publish
-  the profile, and a DNS TXT resolver, which is a new dependency or a DNS-over-HTTPS resolver to choose), a links panel
-  in `keytool.html`, and optionally identity pages in `rootcard-host` that check links server side under [LNK-9]. The
-  CLI comes first: it is not limited by CORS, so it checks every descriptor, while a page opened from `file://` checks
-  only services that answer browsers cross-origin and shows the rest as not checked (proposals/links.md §6). More
+- Linked accounts in pages: a links panel in `keytool.html`, and optionally identity pages in `rootcard-host` that
+  check links server side under [LNK-9] (the CLI has `rootcard link` since the review of 0.3.6). A page opened from
+  `file://` checks only services that answer browsers cross-origin and shows the rest as not checked
+  (proposals/links.md §6). More
   services as descriptors only (GitLab, Codeberg, Bluesky; Mastodon needs a new field type, proposals/links.md §5.5)
 - Standard profile keys (a display name, a small avatar image) with display rules: raster images only, never SVG or
   URLs to load (SPEC [DAT-8] needs a clarification for images)

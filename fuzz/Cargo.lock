@@ -390,11 +390,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "rootcard-cli"
+version = "0.3.6"
+dependencies = [
+ "rootcard",
+ "zeroize",
+]
+
+[[package]]
 name = "rootcard-fuzz"
 version = "0.0.0"
 dependencies = [
  "libfuzzer-sys",
  "rootcard",
+ "rootcard-cli",
  "rootcard-host",
  "zeroize",
 ]

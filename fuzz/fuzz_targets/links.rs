@@ -5,7 +5,8 @@
 //! `parse_descriptor` ([LNK-22]), then the requests and display URLs of sample links; 2 `[data, body, ...]`:
 //! `parse_links` of the profile data with the bundled registry, then `link_requests`, `link_display` and
 //! `check_link` of every checkable link with the bodies as answers; 3 a text for `find_link_token` ([LNK-6]) and as
-//! the answer to links of every bundled service.
+//! the answer to links of every bundled service; 4 a DNS answer for the key tool's `parse_dns_txt` (RFC 1035): an
+//! accepted answer echoes the question, and every TXT string fits in its record.
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
@@ -83,7 +84,7 @@ fn answers(bodies: &[Value], n: usize) -> Vec<LinkResponse> {
 
 fuzz_target!(|data: &[u8]| {
     let Some((&op, rest)) = data.split_first() else { return };
-    match op % 4 {
+    match op % 5 {
         0 => {
             if let Ok(Some(v)) = parse_response_json(rest) {
                 assert_eq!(parse_json(&canonical(&v)).as_ref(), Ok(&v));
@@ -112,6 +113,23 @@ fuzz_target!(|data: &[u8]| {
                 let reqs = link_requests(&link, d).unwrap_or_else(|e| panic!("ok link without requests: {e}"));
                 check_requests(&link, d);
                 let _ = rootcard::links::check_link(&link, ACCOUNT, d, &answers(&doc[1..], reqs.len()));
+            }
+        }
+        4 => {
+            const NAME: &str = "_rootcard.example.org";
+            if let Some(t) = rootcard_cli::parse_dns_txt(rest, NAME) {
+                let q = rootcard_cli::dns_query_message(NAME).unwrap_or_else(|| panic!("no query for {NAME}"));
+                assert!(
+                    rest[12..q.len()].eq_ignore_ascii_case(&q[12..]),
+                    "another question accepted"
+                );
+                let strings: usize = t.records.iter().flatten().map(|s| s.len() + 1).sum();
+                assert!(strings <= rest.len(), "more TXT bytes than the answer holds");
+            }
+            if let Ok(name) = std::str::from_utf8(rest)
+                && let Some(q) = rootcard_cli::dns_query_message(name)
+            {
+                assert!(q.len() <= 12 + 255 + 4, "a query name over 255 bytes");
             }
         }
         _ => {

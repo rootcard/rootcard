@@ -1282,7 +1282,8 @@ hash or a size. Its cost per request is a few Ed25519 verifications and one atom
 ### 18.2 The key tool
 
 - **[KT-1]** The key tool is the `rootcard` CLI or `keytool.html`. It makes no network request except to hosts the user
-  chooses, and it works without a network for every operation that needs none.
+  chooses and, for a link check the user asks for, to the linked services and the DNS-over-HTTPS resolver the check
+  needs ([LNK-9]), and it works without a network for every operation that needs none.
 - **[KT-2]** **Finding the newest version:** before any operation that creates an event or a grant, the key tool gathers
   the logs it can reach (the chosen hosts, account files, the card) and uses the newest ([VER-2]). If two of them fork,
   it stops and reports the fork ([KT-7]) instead of building on either. If it found none, it builds on the inception

@@ -15,12 +15,28 @@ license.workspace = true
 [[bin]]
 name = "rootcard"
 path = "src/main.rs"
+required-features = ["cli"]
+
+# These run the binary.
+[[test]]
+name = "against_host"
+required-features = ["cli"]
+
+[[test]]
+name = "key_tool"
+required-features = ["cli"]
+
+[features]
+default = ["cli"]
+# The binary: HTTP, password prompts and the operating system's random generator. The library (the flows) needs none
+# of them, so the fuzz crate builds it without.
+cli = ["dep:getrandom", "dep:rpassword", "dep:ureq"]
 
 [dependencies]
-getrandom = "0.4.3"
+getrandom = { version = "0.4.3", optional = true }
 rootcard = { workspace = true, features = ["vault"] }
-rpassword = "7"
-ureq = { version = "3.5.1", default-features = false, features = ["rustls"] }
+rpassword = { version = "7", optional = true }
+ureq = { version = "3.5.1", default-features = false, features = ["rustls"], optional = true }
 zeroize = "1.9.1"
 
 [dev-dependencies]

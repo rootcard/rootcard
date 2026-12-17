@@ -1,5 +1,6 @@
 //! The `rootcard` key tool (SPEC §18.2): the only program besides `keytool.html` that takes a recovery key ([PWR-6]).
-//! It works offline with account files and recovery cards, and talks to a host only when given one ([KT-1]).
+//! It works offline with account files and recovery cards, and talks to a host only when given one, and to linked
+//! services and a DNS-over-HTTPS resolver only for `rootcard link` ([KT-1]).
 
 #![forbid(unsafe_code)]
 
@@ -8,17 +9,19 @@ use rootcard::crypto::sha256;
 use rootcard::encoding::{base64url_encode, hex_decode, hex_encode};
 use rootcard::file::{account_file_name, card_text, import_account, read_card};
 use rootcard::json::{Value, canonical, parse_json, parse_limited};
+use rootcard::links::{Link, link_token};
 use rootcard::log::{LogState, VerifyOptions, verify_log};
 use rootcard::proof::{ProofBy, prove, statement_challenge, verify_proof};
 use rootcard::vault::{Kdf, NewSlot, Secret, check_password, unlock_vault};
 use rootcard_cli::{
-    Env, Identity, NewAt, R, Sources, Transport, add_password, code, current_vault, gather, home_url, new_identity,
-    resolve_host, retire, rotate, submit_instance,
+    DEFAULT_DNS_RESOLVER, Env, Identity, LinkCheck, NewAt, R, Sources, Transport, add_password, check_links,
+    check_one_link, check_resolver, code, current, current_vault, editable_links, gather, home_url, new_identity,
+    publish_links, resolve_host, retire, rotate, sign_in, sign_out, submit_instance,
 };
 use std::process::ExitCode;
 use zeroize::Zeroizing;
 
-const USAGE: &str = "rootcard - the key tool for rootcard identities
+const USAGE_TEMPLATE: &str = "rootcard - the key tool for rootcard identities
 
 USAGE:
     rootcard <COMMAND> [OPTIONS]
@@ -59,8 +62,26 @@ COMMANDS (no recovery key):
                                     Verify a proof
     version                         Print the tool and format versions
 
+COMMANDS (linked accounts, SPEC 12.3; low power: a password, never the recovery key):
+    link check --account F [--from URL] [--dns-resolver URL]
+                        Check the identity's links: read each service and DNS now
+    link token --account F          Print the link token to place at the service
+    link add --account F --service S --name N [--uid U] [--ref R] [--slot S] [--unchecked]
+             [--from URL] [--dns-resolver URL]
+                        Check a new link, then publish it in the public profile. GitHub needs
+                        --uid (the numeric id) and --ref bio or --ref gist:ID.
+    link remove --account F --service S --name N [--slot S] [--from URL]
+                        Remove a link from the public profile
+    add and remove sign in at the primary host with a password (--slot picks one by id or
+    label) and write the updated account file back to --account F. Links are public.
+    DNS is read over DNS-over-HTTPS from --dns-resolver (default {RESOLVER}).
+
 Passwords are read from the terminal without echo, or from the environment variable
 ROOTCARD_PASSWORD when set (for scripts). Only enter your recovery key in this tool.";
+
+fn usage() -> String {
+    USAGE_TEMPLATE.replace("{RESOLVER}", DEFAULT_DNS_RESOLVER)
+}
 
 struct Args {
     rest: Vec<String>,
@@ -149,6 +170,9 @@ struct Http {
     agent: ureq::Agent,
     /// For host pointers ([HST-23]): redirects are not followed.
     pointer: ureq::Agent,
+    /// For link checks and DNS-over-HTTPS ([LNK-9]): HTTPS only, no redirects, 10 s. The agent keeps no cookies (ureq
+    /// without its `cookies` feature) and sends no credentials.
+    link: ureq::Agent,
 }
 
 impl Http {
@@ -158,32 +182,51 @@ impl Http {
             .http_status_as_error(false)
             .max_redirects(0)
             .build();
+        let link = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .max_redirects(0)
+            .https_only(true)
+            .timeout_global(Some(std::time::Duration::from_secs(u64::from(
+                rootcard::links::FETCH_TIMEOUT_SECS,
+            ))))
+            .build();
         Http {
             agent: cfg.into(),
             pointer: pointer.into(),
+            link: link.into(),
         }
     }
 }
 
 impl Transport for Http {
-    fn call(&self, method: &str, url: &str, body: Option<&Value>) -> R<(u16, Value)> {
+    fn call(&self, method: &str, url: &str, body: Option<&Value>, bearer: Option<&str>) -> R<(u16, Value)> {
         if !(url.starts_with("https://") || url.starts_with("http://127.0.0.1") || url.starts_with("http://localhost"))
         {
             return Err(format!("{url}: hosts are reached over https"));
         }
+        let auth = bearer.map(|t| format!("Bearer {t}"));
         let res = match (method, body) {
-            ("GET", _) => self.agent.get(url).call(),
-            ("PUT", Some(b)) => self
-                .agent
-                .put(url)
-                .header("Content-Type", "application/json")
-                .send(&canonical(b)[..]),
-            (_, Some(b)) => self
-                .agent
-                .post(url)
-                .header("Content-Type", "application/json")
-                .send(&canonical(b)[..]),
-            (_, None) => self.agent.post(url).send(&[][..]),
+            ("GET", _) => {
+                let mut r = self.agent.get(url);
+                if let Some(a) = &auth {
+                    r = r.header("Authorization", a);
+                }
+                r.call()
+            }
+            (_, b) => {
+                let mut r = if method == "PUT" {
+                    self.agent.put(url)
+                } else {
+                    self.agent.post(url)
+                };
+                if let Some(a) = &auth {
+                    r = r.header("Authorization", a);
+                }
+                match b {
+                    Some(b) => r.header("Content-Type", "application/json").send(&canonical(b)[..]),
+                    None => r.send(&[][..]),
+                }
+            }
         };
         let mut res = res.map_err(|e| format!("{url}: {e}"))?;
         let status = res.status().as_u16();
@@ -211,6 +254,38 @@ impl Transport for Http {
             .map(Some)
             .map_err(|e| format!("{url}: {e}"))
     }
+
+    fn link_get(&self, url: &str) -> Option<Vec<u8>> {
+        if !url.starts_with("https://") {
+            return None;
+        }
+        let res = self.link.get(url).call().ok()?;
+        read_link_answer(res)
+    }
+
+    fn dns_query(&self, resolver: &str, query: &[u8]) -> Option<Vec<u8>> {
+        if !resolver.starts_with("https://") {
+            return None;
+        }
+        let res = self
+            .link
+            .post(resolver)
+            .header("Content-Type", "application/dns-message")
+            .header("Accept", "application/dns-message")
+            .send(query)
+            .ok()?;
+        read_link_answer(res)
+    }
+}
+
+/// A `200` answer read up to the limit of [LNK-9]; anything else, or more, is a failure.
+fn read_link_answer(mut res: ureq::http::Response<ureq::Body>) -> Option<Vec<u8>> {
+    if res.status().as_u16() != 200 {
+        return None;
+    }
+    let limit = rootcard::links::RESPONSE_LIMIT as u64;
+    let body = res.body_mut().with_config().limit(limit + 1).read_to_vec().ok()?;
+    (body.len() as u64 <= limit).then_some(body)
 }
 
 fn report(state: &LogState) {
@@ -513,7 +588,125 @@ fn run(cmd: &str, args: &Args) -> R<()> {
             println!("{} is retired", id.state.handle);
             Ok(())
         }
-        _ => Err(format!("unknown command: {cmd}\n\n{USAGE}")),
+        "link" => link(env, args),
+        _ => Err(format!("unknown command: {cmd}\n\n{}", usage())),
+    }
+}
+
+/// One line for a link check ([LNK-12]): the link as text, its status and where the answer came from.
+fn print_check(c: &LinkCheck, resolver: &str) {
+    let what = c
+        .link
+        .as_ref()
+        .map(|l| format!("{} {}", l.service, l.name))
+        .unwrap_or_else(|| "(not a link)".into());
+    let status = match &c.result {
+        Ok(()) => "verified now".to_string(),
+        Err(e @ (rootcard::Error::WrongOwner | rootcard::Error::TokenMissing)) => format!("not verified: {}", e.code()),
+        Err(e @ rootcard::Error::FetchFailed) => format!("not checked: {} (try again later)", e.code()),
+        Err(e @ rootcard::Error::Unsupported) => format!("unsupported by this tool: {}", e.code()),
+        Err(e) => format!("invalid: {}", e.code()),
+    };
+    println!("{what}: {status}");
+    if let Some(d) = &c.display {
+        println!("    {d}");
+    }
+    if let Some(ad) = c.dnssec {
+        let v = if ad { "validated" } else { "not validated" };
+        println!("    DNS via {resolver}: DNSSEC {v}");
+    }
+}
+
+fn link(env: &mut Env<'_>, args: &Args) -> R<()> {
+    let sub = args.positional().ok_or("missing: link check|token|add|remove")?;
+    let path = args.req("--account")?;
+    let file = read_json(&path)?;
+    let resolver = args
+        .opt("--dns-resolver")
+        .unwrap_or_else(|| DEFAULT_DNS_RESOLVER.into());
+    check_resolver(&resolver)?;
+    let mut from = Vec::new();
+    for typed in args.all("--from") {
+        from.push(resolve_host(env, &typed)?);
+    }
+    if sub == "token" {
+        let account = file
+            .as_object()
+            .and_then(|m| m.get("account"))
+            .and_then(Value::as_str)
+            .ok_or_else(|| format!("{path}: not an account file"))?;
+        println!("{}", link_token(account).map_err(code)?);
+        return Ok(());
+    }
+    let cur = current(env, (&path, &file), &from)?;
+    let account = cur.state.account.clone();
+    match sub.as_str() {
+        "check" => {
+            let data = cur.public.as_ref().map(|p| p.data.clone()).unwrap_or_default();
+            let checks = check_links(env, &account, &data, &resolver)?;
+            if checks.is_empty() {
+                println!("no links");
+            }
+            for c in &checks {
+                print_check(c, &resolver);
+            }
+            Ok(())
+        }
+        "add" | "remove" => {
+            let mut links = editable_links(cur.public.as_ref())?;
+            let service = args.req("--service")?;
+            let name = args.req("--name")?;
+            if sub == "add" {
+                let link = Link {
+                    service: service.clone(),
+                    name: name.clone(),
+                    uid: args.opt("--uid"),
+                    reference: args.opt("--ref"),
+                };
+                links.push(link.clone());
+                rootcard::links::links_value(&links, &rootcard::links::registry()).map_err(|e| {
+                    format!(
+                        "{}: {} (already linked, or a field the service does not accept)",
+                        e.code(),
+                        link.service
+                    )
+                })?;
+                // [LNK-4]: check before publishing, and say that the link is public.
+                let c = check_one_link(env, &account, &link, &resolver);
+                print_check(&c, &resolver);
+                if c.result.is_err() && !args.flag("--unchecked") {
+                    return Err(format!(
+                        "the link does not check yet. Place the token {} where the service is read, or add \
+                         --unchecked to publish it anyway.",
+                        link_token(&account).map_err(code)?
+                    ));
+                }
+                eprintln!(
+                    "Publishing {} {} in the public profile: anyone who looks up this identity sees it.",
+                    link.service, link.name
+                );
+            } else {
+                let before = links.len();
+                links.retain(|l| !(l.service == service && l.name.eq_ignore_ascii_case(&name)));
+                if links.len() == before {
+                    return Err(format!("no link {service} {name}"));
+                }
+            }
+            let pw = password("Password: ")?;
+            let session = sign_in(env, &cur, args.opt("--slot").as_deref(), &pw)?;
+            let result = publish_links(env, &cur, &session, &links);
+            sign_out(env, &session);
+            write_json(&path, &result?)?;
+            if sub == "remove" {
+                eprintln!(
+                    "Removed {service} {name}. Also remove the token {} from the service: older copies of the \
+                     profile still name the link ([LNK-4]).",
+                    link_token(&account).map_err(code)?
+                );
+            }
+            Ok(())
+        }
+        _ => Err(format!("unknown link command: {sub}")),
     }
 }
 
@@ -521,7 +714,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         None | Some("help" | "--help" | "-h") => {
-            println!("{USAGE}");
+            println!("{}", usage());
             ExitCode::SUCCESS
         }
         Some("version" | "--version" | "-V") => {

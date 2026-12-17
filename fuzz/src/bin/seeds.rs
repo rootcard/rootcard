@@ -159,6 +159,30 @@ fn run_host_seeds(corpus: &Corpus) {
     }
 }
 
+/// DNS answers for selector 4 of the `links` target: one TXT record of two strings with a compressed owner name, and
+/// a "no such name" answer. The parser must accept both, so a change that rejects every answer is noticed here.
+fn dns_seeds(corpus: &mut Corpus) {
+    const NAME: &str = "_rootcard.example.org";
+    let Some(q) = rootcard_cli::dns_query_message(NAME) else {
+        panic!("no DNS query for {NAME}")
+    };
+    let mut found = q.clone();
+    found[2..4].copy_from_slice(&[0x81, 0xa0]);
+    found[7] = 1;
+    found.extend_from_slice(&[
+        0xc0, 12, 0, 16, 0, 1, 0, 0, 1, 0x2c, 0, 7, 3, b'a', b'b', b'c', 2, b'd', b'e',
+    ]);
+    let mut none = q;
+    none[2..4].copy_from_slice(&[0x81, 0x83]);
+    for answer in [found, none] {
+        assert!(
+            rootcard_cli::parse_dns_txt(&answer, NAME).is_some(),
+            "a DNS seed is refused"
+        );
+        corpus.add([vec![4], answer].concat());
+    }
+}
+
 /// Seeds of the `links` target from the vectors of `link.json`.
 fn link_seeds(corpus: &mut Corpus, v: &rootcard_fuzz::Vector) {
     let get = |name: &str| v.input.get(name);
@@ -280,6 +304,7 @@ fn main() -> std::io::Result<()> {
     }
     host_seeds(host);
     run_host_seeds(host);
+    dns_seeds(links);
     for (name, corpus) in names.iter().zip(&c) {
         println!("{name}: {} seeds", corpus.write()?);
     }
