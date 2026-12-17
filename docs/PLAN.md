@@ -17,11 +17,11 @@ Design: [docs/DESIGN.md](DESIGN.md). It started in the Xigna game and is applica
 | # | Question | Proposal |
 |---|---|---|
 | D1 | License | ✅ **MIT OR Apache-2.0** (decided; 0.1.0 was MIT only, the dual license applies from the next release) |
-| D2 | Reserve the names now with placeholder releases? | Yes: `rootcard`, `rootcard-cli`, `rootcard-host` on crates.io and `rootcard` on npm, version `0.0.0`, published by the owner |
-| D3 | npm scope as well (`@rootcard/*`)? | Create the `rootcard` org on npm to block look-alikes, publish the main package unscoped |
+| D2 | Reserve the names now with placeholder releases? | ✅ Done: `rootcard`, `rootcard-cli` and `rootcard-host` on crates.io and `rootcard` on npm are the owner's, with real releases since (checked 2026-12-17) |
+| D3 | npm scope as well (`@rootcard/*`)? | ✅ Done: the owner holds `rootcard` on npm (confirmed by the owner 2026-12-17); the main package stays unscoped |
 | D4 | Minimum supported Rust version | ✅ Latest stable minus two releases, checked in CI (the job `msrv`, `rust-version` in `Cargo.toml`) |
 | D5 | Minimum browsers | ✅ Those with WebCrypto `Ed25519` and `X25519`. No weaker fallback (SPEC [IMP-3], `unsupported_browser`) |
-| D6 | Security contact and disclosure policy | `SECURITY.md` with GitHub private vulnerability reporting: in place. Response times and the disclosure policy are still open (the owner) |
+| D6 | Security contact and disclosure policy | ✅ `SECURITY.md`: GitHub private vulnerability reporting; targets for one maintainer: acknowledgement within 7 days, assessment within 30, advisory when the fix is out or after 90 days, no bounty (decided 2026-12-17) |
 | D7 | Unicode dependency for passwords (NFC) | ✅ **`unicode-normalization`** in Rust, behind the core's `vault` feature so hosts do not build it; JS uses `String.prototype.normalize` (decided) |
 | D8 | Scope of v1 | ✅ **Good for servers first** (decided): hosts are simple, multi-server safe and need no password handling; forks are detected, not resolved, and fork resolution waits for a later format version |
 | D9 | Recovery key and passwords | ✅ **The user keeps the recovery key**, generated at registration (decided). No escrow and no reset by the host. Passwords can be changed in the browser with the old password; a forgotten password is reset with the recovery key in the key tool |
@@ -87,9 +87,11 @@ audit of the cores. The findings are about the plan and the site.
    the token. SPEC [KT-1] now names the linked services and the resolver as requests the user asks for. The library's
    HTTP-free dependencies are split from the binary's by a default feature `cli`.
 
-**Open for the owner:** D2 and D3 (names on the registries), D6 (response times and disclosure policy), the Argon2id
-timing on a mid-range phone (phase 2), the external review, freezing `/v0` as `/v1`, and which Later items are in
-`1.0.0` (phase 6).
+**Decided for 1.0.0 by the owner** (2026-12-17, "relevant for a single maintainer"): no Later item is in `1.0.0`;
+`/v0` is frozen as `/v1` and hosts serve `/v0` beside it for 6 months; the external review stays a requirement, scoped
+to the spec and the use of cryptography, by at least one independent reviewer (paid, funded or volunteer).
+
+**Open for the owner:** finding the external reviewer.
 
 ---
 
@@ -257,8 +259,8 @@ refer to.
 - [x] JS: `canon.js`, `base32.js`, `crypto.js` (WebCrypto wrappers), `blake2b.js`, `argon2.js`
 - [x] `xtask vectors`: generates `spec/vectors/primitives.json`. Both suites check it. RFC 8032, RFC 7748, RFC 5869 and RFC
   9106 vectors pass in both languages
-- [ ] JS Argon2id benchmark (`m = 64 MiB, t = 3`) recorded: Node and a desktop browser done (see Deviations), a
-  mid-range phone still open (needs a real device; the owner)
+- [x] JS Argon2id benchmark (`m = 64 MiB, t = 3`) recorded: Node and a desktop browser (see Deviations), and a
+  mid-range phone, measured by the owner on 2026-12-17: about 4 s. The owner kept the defaults (see Deviations)
 
 **Acceptance:** identical bytes for every vector in both languages. Argon2id in JS within about 3 s on a mid-range phone, or
 a documented parameter change in the spec.
@@ -270,8 +272,11 @@ a documented parameter change in the spec.
   `argon2` 0.6, without their `getrandom` features: the core draws no randomness ([IMP-1]).
 - Argon2id in JS takes about 1.7 s at the minimum lock parameters and 3 s at the default in Node 22 on the development
   machine. Measured again on a 4-core 2.1 GHz Xeon cloud VM (median of three runs after a warm-up): Node 22 1.6 s at
-  `KDF_MIN` (46 MiB, `t = 2`) and 3.1 s at `KDF_DEFAULT` (64 MiB, `t = 3`); Chromium 153 1.5 s and 3.0 s. A phone is
-  not measured yet; if it is well over 3 s, the default may need to move towards the minimum.
+  `KDF_MIN` (46 MiB, `t = 2`) and 3.1 s at `KDF_DEFAULT` (64 MiB, `t = 3`); Chromium 153 1.5 s and 3.0 s.
+- A mid-range phone takes about 4 s at `KDF_DEFAULT` (the owner, 2026-12-17), against the target of about 3 s. The owner
+  decided to keep the defaults: the time is paid once per sign-in and registration, in a worker with a progress message, and `t = 2`
+  would save about a second at a third less work per guess. The parameters are stored per lock ([LCK-6]), so a later
+  change of `KDF_DEFAULT` applies to new locks and breaks nothing.
 - The RFC 9106 vector (with a secret and associated data) is checked by unit tests in both languages; the shared vectors
   use rootcard's own parameters (no secret, no associated data).
 - `testing::TestRandom` (Rust) and `testRandom` (JS) are a deterministic byte stream for vectors: every function that
@@ -406,7 +411,9 @@ logs the same way.
   `crates/rootcard-host/tests/rules.rs`; [ID-4] and [USR-4] (the id and username stay through a new instance, a
   rotation and the retirement) and [LGN-2] (the account key is imported non-extractable in JS and held in
   `Zeroizing` in Rust) in `flows.rs` and `rules.test.mjs`
-- [ ] External review of the spec and the crypto use before `1.0.0`
+- [ ] External review of the spec and the crypto use before `1.0.0`. Decided: by at least one independent reviewer
+  (paid, funded through a grant, or a volunteer with the background), scoped to SPEC, the cryptography and the
+  threat model; its findings go into PLAN.md and THREAT_MODEL.md like any review
 - [x] Host pointer: a host on a path of a shared domain (`https://example.com/rootcard`) can be named by the bare domain.
   Decided: `GET <origin>/.well-known/rootcard` → `{ v, base, api }` ([HST-23]); resolved only for a typed origin, only
   to a base URL on the same origin (`wrong_host` otherwise), without redirects, at most 4 096 bytes; never stored, so
@@ -430,10 +437,10 @@ logs the same way.
   number are `bad_field`; the token is searched in bytes. [LNK-11] (who checked, and when) and [LNK-14] (stored fields
   keep their meaning) bind verifiers' displays and the registry's review and have no test here. The key tool commands
   are still open (Later)
-- [ ] HTTP binding: freeze `/v0` as `/v1` for `1.0.0` (HOST_PROTOCOL.md §1.3) and decide how long hosts keep serving
-  `/v0`
-- [ ] Decide which "Later" items, if any, are in `1.0.0` (the sign-in flow of docs/proposals/signin.md adds a label and
-  can also come after `1.0.0` without breaking it)
+- [ ] HTTP binding: freeze `/v0` as `/v1` for `1.0.0` (HOST_PROTOCOL.md §1.3). Decided: hosts keep serving `/v0` beside
+  `/v1` for 6 months after `1.0.0`
+- [x] Decide which "Later" items, if any, are in `1.0.0`. Decided: none. Each can come after `1.0.0` without breaking it
+  (the sign-in flow adds a label; passkeys add a lock type; the links panel is a page)
 
 **Acceptance:** `1.0.0` published on crates.io and npm from CI, with provenance, and the docs build on docs.rs. The
 publishing part was first met by `0.1.0` and has held for every release since.

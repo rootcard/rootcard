@@ -80,7 +80,8 @@ The binding is versioned by the first path segment after the base URL, separatel
 
 - **`/v0`** is the binding of the 0.x releases. It is the only version until 1.0.0, and it may change between 0.x
   releases; every change is recorded in the changelogs.
-- **`/v1`** will be the stable binding from 1.0.0. After that, a breaking change to an endpoint needs a new version
+- **`/v1`** will be the stable binding from 1.0.0. `rootcard-host` keeps serving `/v0` beside it for 6 months after
+  1.0.0, so clients of the 0.x releases keep working while they update. After that, a breaking change to an endpoint needs a new version
   segment (`/v2`), and a host keeps serving the older one for a transition period that it announces.
 - A host answers a version it does not serve, or a path without a version, with `404 unknown_account` (`"message": "no
   such endpoint"`). A host MAY serve several versions side by side over the same storage.
