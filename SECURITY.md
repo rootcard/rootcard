@@ -16,6 +16,15 @@ rootcard is pre-1.0: only the newest minor release line gets fixes, as a new pat
 
 ## Disclosure
 
-Response times and the disclosure policy are still to be decided (decision D6 in [docs/PLAN.md](docs/PLAN.md)). Until
-then: reports are acknowledged on a best-effort basis, fixes are released before details are published, and the
-advisory credits the reporter unless they ask otherwise.
+rootcard has one maintainer, so these are targets, not guarantees. There is no bug bounty.
+
+- **Acknowledgement** within 7 days of a report.
+- **Assessment** within 30 days: whether it is a vulnerability, how severe, and a plan. A report that can lose a
+  recovery key, let someone else sign in or take over an identity, or forge a signature or a log comes first.
+- **Coordinated disclosure.** Details are published in a GitHub security advisory when a fixed release is out, or after
+  90 days, whichever comes first. The reporter and the maintainer may agree on another date, for example when a fix
+  needs a format change. If a vulnerability is already being exploited or is public, the fix and the advisory go out
+  as soon as they are ready.
+- **Credit.** The advisory credits the reporter unless they ask otherwise.
+
+If a report gets no answer within 14 days, write again through the same form.

@@ -21,7 +21,7 @@ Design: [docs/DESIGN.md](DESIGN.md). It started in the Xigna game and is applica
 | D3 | npm scope as well (`@rootcard/*`)? | ✅ Done: the owner holds `rootcard` on npm (confirmed by the owner 2026-12-17); the main package stays unscoped |
 | D4 | Minimum supported Rust version | ✅ Latest stable minus two releases, checked in CI (the job `msrv`, `rust-version` in `Cargo.toml`) |
 | D5 | Minimum browsers | ✅ Those with WebCrypto `Ed25519` and `X25519`. No weaker fallback (SPEC [IMP-3], `unsupported_browser`) |
-| D6 | Security contact and disclosure policy | `SECURITY.md` with GitHub private vulnerability reporting: in place. Response times and the disclosure policy are still open (the owner) |
+| D6 | Security contact and disclosure policy | ✅ `SECURITY.md`: GitHub private vulnerability reporting; targets for one maintainer: acknowledgement within 7 days, assessment within 30, advisory when the fix is out or after 90 days, no bounty (decided 2026-12-17) |
 | D7 | Unicode dependency for passwords (NFC) | ✅ **`unicode-normalization`** in Rust, behind the core's `vault` feature so hosts do not build it; JS uses `String.prototype.normalize` (decided) |
 | D8 | Scope of v1 | ✅ **Good for servers first** (decided): hosts are simple, multi-server safe and need no password handling; forks are detected, not resolved, and fork resolution waits for a later format version |
 | D9 | Recovery key and passwords | ✅ **The user keeps the recovery key**, generated at registration (decided). No escrow and no reset by the host. Passwords can be changed in the browser with the old password; a forgotten password is reset with the recovery key in the key tool |
@@ -87,9 +87,11 @@ audit of the cores. The findings are about the plan and the site.
    the token. SPEC [KT-1] now names the linked services and the resolver as requests the user asks for. The library's
    HTTP-free dependencies are split from the binary's by a default feature `cli`.
 
-**Open for the owner:** D6 (response times and disclosure policy), the Argon2id
-timing on a mid-range phone (phase 2), the external review, freezing `/v0` as `/v1`, and which Later items are in
-`1.0.0` (phase 6).
+**Decided for 1.0.0 by the owner** (2026-12-17, "relevant for a single maintainer"): no Later item is in `1.0.0`;
+`/v0` is frozen as `/v1` and hosts serve `/v0` beside it for 6 months; the external review stays a requirement, scoped
+to the spec and the use of cryptography, by at least one independent reviewer (paid, funded or volunteer).
+
+**Open for the owner:** the Argon2id timing on a real mid-range phone (phase 2), and finding the external reviewer.
 
 ---
 
@@ -406,7 +408,9 @@ logs the same way.
   `crates/rootcard-host/tests/rules.rs`; [ID-4] and [USR-4] (the id and username stay through a new instance, a
   rotation and the retirement) and [LGN-2] (the account key is imported non-extractable in JS and held in
   `Zeroizing` in Rust) in `flows.rs` and `rules.test.mjs`
-- [ ] External review of the spec and the crypto use before `1.0.0`
+- [ ] External review of the spec and the crypto use before `1.0.0`. Decided: by at least one independent reviewer
+  (paid, funded through a grant, or a volunteer with the background), scoped to SPEC, the cryptography and the
+  threat model; its findings go into PLAN.md and THREAT_MODEL.md like any review
 - [x] Host pointer: a host on a path of a shared domain (`https://example.com/rootcard`) can be named by the bare domain.
   Decided: `GET <origin>/.well-known/rootcard` → `{ v, base, api }` ([HST-23]); resolved only for a typed origin, only
   to a base URL on the same origin (`wrong_host` otherwise), without redirects, at most 4 096 bytes; never stored, so
@@ -430,10 +434,10 @@ logs the same way.
   number are `bad_field`; the token is searched in bytes. [LNK-11] (who checked, and when) and [LNK-14] (stored fields
   keep their meaning) bind verifiers' displays and the registry's review and have no test here. The key tool commands
   are still open (Later)
-- [ ] HTTP binding: freeze `/v0` as `/v1` for `1.0.0` (HOST_PROTOCOL.md §1.3) and decide how long hosts keep serving
-  `/v0`
-- [ ] Decide which "Later" items, if any, are in `1.0.0` (the sign-in flow of docs/proposals/signin.md adds a label and
-  can also come after `1.0.0` without breaking it)
+- [ ] HTTP binding: freeze `/v0` as `/v1` for `1.0.0` (HOST_PROTOCOL.md §1.3). Decided: hosts keep serving `/v0` beside
+  `/v1` for 6 months after `1.0.0`
+- [x] Decide which "Later" items, if any, are in `1.0.0`. Decided: none. Each can come after `1.0.0` without breaking it
+  (the sign-in flow adds a label; passkeys add a lock type; the links panel is a page)
 
 **Acceptance:** `1.0.0` published on crates.io and npm from CI, with provenance, and the docs build on docs.rs. The
 publishing part was first met by `0.1.0` and has held for every release since.
