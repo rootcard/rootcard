@@ -260,7 +260,7 @@ refer to.
 - [x] `xtask vectors`: generates `spec/vectors/primitives.json`. Both suites check it. RFC 8032, RFC 7748, RFC 5869 and RFC
   9106 vectors pass in both languages
 - [x] JS Argon2id benchmark (`m = 64 MiB, t = 3`) recorded: Node and a desktop browser (see Deviations), and a
-  mid-range phone, measured by the owner on 2026-12-17: about 4 s. The defaults stay (see Deviations)
+  mid-range phone, measured by the owner on 2026-12-17: about 4 s. The owner kept the defaults (see Deviations)
 
 **Acceptance:** identical bytes for every vector in both languages. Argon2id in JS within about 3 s on a mid-range phone, or
 a documented parameter change in the spec.
@@ -273,8 +273,8 @@ a documented parameter change in the spec.
 - Argon2id in JS takes about 1.7 s at the minimum lock parameters and 3 s at the default in Node 22 on the development
   machine. Measured again on a 4-core 2.1 GHz Xeon cloud VM (median of three runs after a warm-up): Node 22 1.6 s at
   `KDF_MIN` (46 MiB, `t = 2`) and 3.1 s at `KDF_DEFAULT` (64 MiB, `t = 3`); Chromium 153 1.5 s and 3.0 s.
-- A mid-range phone takes about 4 s at `KDF_DEFAULT` (the owner, 2026-12-17), against the target of about 3 s. The
-  defaults stay: the time is paid once per sign-in and registration, in a worker with a progress message, and `t = 2`
+- A mid-range phone takes about 4 s at `KDF_DEFAULT` (the owner, 2026-12-17), against the target of about 3 s. The owner
+  decided to keep the defaults: the time is paid once per sign-in and registration, in a worker with a progress message, and `t = 2`
   would save about a second at a third less work per guess. The parameters are stored per lock ([LCK-6]), so a later
   change of `KDF_DEFAULT` applies to new locks and breaks nothing.
 - The RFC 9106 vector (with a secret and associated data) is checked by unit tests in both languages; the shared vectors
