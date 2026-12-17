@@ -54,8 +54,8 @@ advisory check are green. It compared the plan with the code, the changelogs, th
 audit of the cores. The findings are about the plan and the site.
 
 - This plan still said 0.3.2 was the newest release, and decisions D4 and D5 were done but not ticked. Fixed above.
-- Rule coverage (phase 6): [DAT-5] is now named by a test (`links.test.mjs`, an invalid `user.links` value leaves the
-  profile valid). Still open: [CHG-3], [DAT-8], [HDL-4], [HST-2], [ID-4], [LGN-2], [LGN-3] and [USR-4].
+- Rule coverage (phase 6): [DAT-5] was named by a test since (`links.test.mjs`); [CHG-3], [DAT-8], [HDL-4],
+  [HST-2], [ID-4], [LGN-2], [LGN-3] and [USR-4] had none.
 - The site (`rootcard/site`) pins `rootcard =0.3.5`, and its lock file still has `curve25519-dalek` 5.0.0, the version
   RUSTSEC-2026-0620 is about (0.3.6's changelog asks applications to update). Its CI has no advisory check, so nothing
   reported it. The site's own review (`REVIEW-PLAN.md`, 2026-11-17) has 14 findings and a list of low ones; none is
@@ -63,7 +63,7 @@ audit of the cores. The findings are about the plan and the site.
 - Pull request #30 (key tool flows as a library; a desktop key tool considered and not planned) waits for the owner.
 
 **Order of work for agents**, one pull request each:
-1. [ ] Tests that name the eight rules above, in both cores where the rule is about the cores.
+1. [x] Tests that name the eight rules above, in both cores where the rule is about the cores (phase 6).
 2. [ ] Site: update to 0.3.6 (fixes the advisory), add a daily advisory check like `advisories.yml`, then the site's
    REVIEW-PLAN phase 1 (rate limiter lock-out, `X-Forwarded-For`, request bodies) and phase 2.
 3. [ ] After #30 is merged: move the key tool flows into a library target of `rootcard-cli` (Later, first item).
@@ -369,7 +369,7 @@ logs the same way.
   issue templates that send security reports to private reporting, a pull request template, a code of conduct
   (Contributor Covenant 2.1) and funding information (`.github/FUNDING.yml` and `funding` in the npm package, GitHub
   Sponsors)
-- [ ] Every rule that a test can check is named by one (AGENTS.md rule 7). A comparison of SPEC's rule ids with the
+- [x] Every rule that a test can check is named by one (AGENTS.md rule 7). A comparison of SPEC's rule ids with the
   ids cited in tests, vectors and fuzz targets found rules that no test named. Covered now: [LOG-3] (the event schema:
   nine reject vectors, each refused before its signatures are checked), [KEY-5] (five other spellings of a valid key,
   all `bad_key`), [CJ-7] (a log and a registration in another serialization verify to the same state and hashes, in
@@ -378,8 +378,16 @@ logs the same way.
   endpoints never see a vault; a peer push with one is `bad_field`). Not testable in this repository: the rules for
   clients, applications or the document itself (the CLT, CNV, EXT, IMP, PWR and VEC rules, [HDL-2], [DAT-9],
   [RLM-2]) and the SHOULD rules the application carries out ([HST-16], [FET-3]: rate limits, GETTING_STARTED.md
-  §3.4). Still open: [CHG-3], [DAT-8], [HDL-4], [HST-2], [ID-4], [LGN-2], [LGN-3] and [USR-4], which follow
-  from tested rules but have no test of their own; [DAT-5] is named since by `links.test.mjs`
+  §3.4); [LNK-14] binds the registry's review. The last ones, which followed from
+  tested rules but had no test of their own, are covered since the review of 0.3.6: [DAT-5] (`links.test.mjs`);
+  [CHG-3] (the session that changed the password stays valid, the old password fails at once), [LGN-3] (no request of
+  a registration, two logins and a password change carries a password, a secret Argon2id derived, the vault key, the
+  account key or the recovery key, in base64url, hex or base32), [HST-2] (the host stores none of them, and the
+  lock's public keys only in the vault), [HDL-4] (realm, similar username and tag are all needed for `handle_taken`)
+  and [DAT-8] (markup in a profile value is served unchanged; a profile over 16 KiB is `too_large`) in
+  `crates/rootcard-host/tests/rules.rs`; [ID-4] and [USR-4] (the id and username stay through a new instance, a
+  rotation and the retirement) and [LGN-2] (the account key is imported non-extractable in JS and held in
+  `Zeroizing` in Rust) in `flows.rs` and `rules.test.mjs`
 - [ ] External review of the spec and the crypto use before `1.0.0`
 - [x] Host pointer: a host on a path of a shared domain (`https://example.com/rootcard`) can be named by the bare domain.
   Decided: `GET <origin>/.well-known/rootcard` → `{ v, base, api }` ([HST-23]); resolved only for a typed origin, only

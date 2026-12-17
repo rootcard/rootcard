@@ -53,6 +53,15 @@ pub fn fill(b: &mut [u8]) {
     RNG.with(|r| r.borrow_mut().fill(b));
 }
 
+thread_local! {
+    static SENT: RefCell<Vec<(String, Vec<u8>)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The path and body of every request [`call`] and [`call_raw`] sent on this thread so far ([LGN-3] tests).
+pub fn sent() -> Vec<(String, Vec<u8>)> {
+    SENT.with(|s| s.borrow().clone())
+}
+
 /// Call an endpoint; `path` is relative to the API root `<base URL>/v0` (HOST_PROTOCOL.md §1.3).
 pub fn call(
     h: &TestHost,
@@ -81,6 +90,7 @@ pub fn call_raw(
         peer: None,
         body: body.map(|b| canonical(&b)).unwrap_or_default(),
     };
+    SENT.with(|s| s.borrow_mut().push((req.path.clone(), req.body.clone())));
     let r = route(h, &req, now, &mut fill);
     let v = r.body.map(|b| parse_json(&b).unwrap()).unwrap_or(Value::Bool(true));
     (r.status, v)

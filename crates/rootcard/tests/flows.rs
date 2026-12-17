@@ -308,6 +308,9 @@ fn instances_rotation_retire_proofs_files() {
     let id = slot(&w);
     let u = unlock_vault(&w.vault, &w.state, &Secret::Recovery(&keys)).unwrap();
     let profile = verify_public(&w.public, &w.state).unwrap();
+    // [LGN-2] the account key and the vault key exist only in the unlocked vault, in buffers that are erased when
+    // dropped.
+    let _: (&zeroize::Zeroizing<[u8; 32]>, &zeroize::Zeroizing<[u8; 32]>) = (&u.contents.account_seed, &u.vault_key);
 
     // [KT-3] restore on host B: the password carries over.
     let mut random = |b: &mut [u8]| rng.fill(b);
@@ -416,6 +419,17 @@ fn instances_rotation_retire_proofs_files() {
     log4.push(Value::Object(ret));
     let st4 = verify_log(&log4, &opts()).unwrap();
     assert!(st4.retired && st4.instance.is_none());
+    // [ID-4], [USR-4] the account id and the username are the inception's through a new instance, a rotation and the
+    // retirement: instances, passwords and recovery keys change, they stay.
+    for (log, st) in [(&log2, &st2), (&log3, &st3), (&log4, &st4)] {
+        assert_eq!(st.account, w.state.account, "[ID-4]");
+        assert_eq!(st.username, "Astra", "[USR-4]");
+        assert_eq!(
+            rootcard::id::account_id(log[0].as_object().unwrap()),
+            w.state.account,
+            "[ID-4]"
+        );
+    }
     assert_eq!(verify_vault(&rot.vault, &st4).err(), Some(Error::AccountRetired));
     assert_eq!(
         verify_proof(&p, &log4, &ch, "example.org", &opts()).err(),
