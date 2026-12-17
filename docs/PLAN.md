@@ -4,7 +4,8 @@ This is the plan for agents that set up the monorepo and build the first release
 phase is done when every acceptance criterion is checked, with tests where possible. Record deviations under the phase.
 
 **Current phase: 6 (hardening and release).** Phases 0 to 5 are done, with the deviations recorded under each. Released:
-0.1.0, 0.2.0, 0.2.1, 0.3.0 (its review items below), 0.3.1 and 0.3.2.
+0.1.0, 0.2.0, 0.2.1, 0.3.0 (its review items below), 0.3.1 to 0.3.6. The next steps are under
+[Review of 0.3.6](#review-of-036-next-steps).
 
 Design: [docs/DESIGN.md](DESIGN.md). It started in the Xigna game and is application-neutral here (labels `rootcard/...`,
 `realm`, *host*). Xigna's own integration plan lives in the Xigna repository.
@@ -18,9 +19,9 @@ Design: [docs/DESIGN.md](DESIGN.md). It started in the Xigna game and is applica
 | D1 | License | ✅ **MIT OR Apache-2.0** (decided; 0.1.0 was MIT only, the dual license applies from the next release) |
 | D2 | Reserve the names now with placeholder releases? | Yes: `rootcard`, `rootcard-cli`, `rootcard-host` on crates.io and `rootcard` on npm, version `0.0.0`, published by the owner |
 | D3 | npm scope as well (`@rootcard/*`)? | Create the `rootcard` org on npm to block look-alikes, publish the main package unscoped |
-| D4 | Minimum supported Rust version | Latest stable minus two releases, checked in CI |
-| D5 | Minimum browsers | Those with WebCrypto `Ed25519` and `X25519`. No weaker fallback |
-| D6 | Security contact and disclosure policy | `SECURITY.md` with a private advisory address on GitHub |
+| D4 | Minimum supported Rust version | ✅ Latest stable minus two releases, checked in CI (the job `msrv`, `rust-version` in `Cargo.toml`) |
+| D5 | Minimum browsers | ✅ Those with WebCrypto `Ed25519` and `X25519`. No weaker fallback (SPEC [IMP-3], `unsupported_browser`) |
+| D6 | Security contact and disclosure policy | `SECURITY.md` with GitHub private vulnerability reporting: in place. Response times and the disclosure policy are still open (the owner) |
 | D7 | Unicode dependency for passwords (NFC) | ✅ **`unicode-normalization`** in Rust, behind the core's `vault` feature so hosts do not build it; JS uses `String.prototype.normalize` (decided) |
 | D8 | Scope of v1 | ✅ **Good for servers first** (decided): hosts are simple, multi-server safe and need no password handling; forks are detected, not resolved, and fork resolution waits for a later format version |
 | D9 | Recovery key and passwords | ✅ **The user keeps the recovery key**, generated at registration (decided). No escrow and no reset by the host. Passwords can be changed in the browser with the old password; a forgotten password is reset with the recovery key in the key tool |
@@ -43,6 +44,34 @@ Three version numbers move independently. None of them may break what an earlier
 - New capabilities (sign-in at other services, passkeys, post-quantum keys, witnesses) arrive as new labels, kinds,
   key types or format versions beside the old ones (SPEC [EXT-1]–[EXT-3]), never by changing the meaning of what exists.
 - Licensing: MIT OR Apache-2.0 from the release after 0.1.0 (D1).
+
+---
+
+## Review of 0.3.6 (next steps)
+
+A review of `main` at 0.3.6 (`79c4efb`, 2026-12-17). Every command in AGENTS.md passes locally; CI and the daily
+advisory check are green. It compared the plan with the code, the changelogs, the tests and the site; it was not a new
+audit of the cores. The findings are about the plan and the site.
+
+- This plan still said 0.3.2 was the newest release, and decisions D4 and D5 were done but not ticked. Fixed above.
+- Rule coverage (phase 6): [DAT-5] was named by a test since (`links.test.mjs`); [CHG-3], [DAT-8], [HDL-4],
+  [HST-2], [ID-4], [LGN-2], [LGN-3] and [USR-4] had none.
+- The site (`rootcard/site`) pins `rootcard =0.3.5`, and its lock file still has `curve25519-dalek` 5.0.0, the version
+  RUSTSEC-2026-0620 is about (0.3.6's changelog asks applications to update). Its CI has no advisory check, so nothing
+  reported it. The site's own review (`REVIEW-PLAN.md`, 2026-11-17) has 14 findings and a list of low ones; none is
+  fixed yet.
+- Pull request #30 (key tool flows as a library; a desktop key tool considered and not planned) waits for the owner.
+
+**Order of work for agents**, one pull request each:
+1. [x] Tests that name the eight rules above, in both cores where the rule is about the cores (phase 6).
+2. [ ] Site: update to 0.3.6 (fixes the advisory), add a daily advisory check like `advisories.yml`, then the site's
+   REVIEW-PLAN phase 1 (rate limiter lock-out, `X-Forwarded-For`, request bodies) and phase 2.
+3. [ ] After #30 is merged: move the key tool flows into a library target of `rootcard-cli` (Later, first item).
+4. [ ] Then `rootcard link add|remove|check` in the CLI (Later), which needs a decision on the DNS TXT resolver first.
+
+**Open for the owner:** D2 and D3 (names on the registries), D6 (response times and disclosure policy), the Argon2id
+timing on a mid-range phone (phase 2), the external review, freezing `/v0` as `/v1`, and which Later items are in
+`1.0.0` (phase 6).
 
 ---
 
@@ -340,7 +369,7 @@ logs the same way.
   issue templates that send security reports to private reporting, a pull request template, a code of conduct
   (Contributor Covenant 2.1) and funding information (`.github/FUNDING.yml` and `funding` in the npm package, GitHub
   Sponsors)
-- [ ] Every rule that a test can check is named by one (AGENTS.md rule 7). A comparison of SPEC's rule ids with the
+- [x] Every rule that a test can check is named by one (AGENTS.md rule 7). A comparison of SPEC's rule ids with the
   ids cited in tests, vectors and fuzz targets found rules that no test named. Covered now: [LOG-3] (the event schema:
   nine reject vectors, each refused before its signatures are checked), [KEY-5] (five other spellings of a valid key,
   all `bad_key`), [CJ-7] (a log and a registration in another serialization verify to the same state and hashes, in
@@ -349,8 +378,16 @@ logs the same way.
   endpoints never see a vault; a peer push with one is `bad_field`). Not testable in this repository: the rules for
   clients, applications or the document itself (the CLT, CNV, EXT, IMP, PWR and VEC rules, [HDL-2], [DAT-9],
   [RLM-2]) and the SHOULD rules the application carries out ([HST-16], [FET-3]: rate limits, GETTING_STARTED.md
-  §3.4). Still open: [CHG-3], [DAT-5], [DAT-8], [HDL-4], [HST-2], [ID-4], [LGN-2], [LGN-3] and [USR-4], which follow
-  from tested rules but have no test of their own
+  §3.4); [LNK-14] binds the registry's review. The last ones, which followed from
+  tested rules but had no test of their own, are covered since the review of 0.3.6: [DAT-5] (`links.test.mjs`);
+  [CHG-3] (the session that changed the password stays valid, the old password fails at once), [LGN-3] (no request of
+  a registration, two logins and a password change carries a password, a secret Argon2id derived, the vault key, the
+  account key or the recovery key, in base64url, hex or base32), [HST-2] (the host stores none of them, and the
+  lock's public keys only in the vault), [HDL-4] (realm, similar username and tag are all needed for `handle_taken`)
+  and [DAT-8] (markup in a profile value is served unchanged; a profile over 16 KiB is `too_large`) in
+  `crates/rootcard-host/tests/rules.rs`; [ID-4] and [USR-4] (the id and username stay through a new instance, a
+  rotation and the retirement) and [LGN-2] (the account key is imported non-extractable in JS and held in
+  `Zeroizing` in Rust) in `flows.rs` and `rules.test.mjs`
 - [ ] External review of the spec and the crypto use before `1.0.0`
 - [x] Host pointer: a host on a path of a shared domain (`https://example.com/rootcard`) can be named by the bare domain.
   Decided: `GET <origin>/.well-known/rootcard` → `{ v, base, api }` ([HST-23]); resolved only for a typed origin, only
