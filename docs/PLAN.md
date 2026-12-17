@@ -18,7 +18,7 @@ Design: [docs/DESIGN.md](DESIGN.md). It started in the Xigna game and is applica
 |---|---|---|
 | D1 | License | ✅ **MIT OR Apache-2.0** (decided; 0.1.0 was MIT only, the dual license applies from the next release) |
 | D2 | Reserve the names now with placeholder releases? | ✅ Done: `rootcard`, `rootcard-cli` and `rootcard-host` on crates.io and `rootcard` on npm are the owner's, with real releases since (checked 2026-12-17) |
-| D3 | npm scope as well (`@rootcard/*`)? | Create the `rootcard` org on npm to block look-alikes, publish the main package unscoped |
+| D3 | npm scope as well (`@rootcard/*`)? | ✅ Done: the owner holds `rootcard` on npm (confirmed by the owner 2026-12-17); the main package stays unscoped |
 | D4 | Minimum supported Rust version | ✅ Latest stable minus two releases, checked in CI (the job `msrv`, `rust-version` in `Cargo.toml`) |
 | D5 | Minimum browsers | ✅ Those with WebCrypto `Ed25519` and `X25519`. No weaker fallback (SPEC [IMP-3], `unsupported_browser`) |
 | D6 | Security contact and disclosure policy | `SECURITY.md` with GitHub private vulnerability reporting: in place. Response times and the disclosure policy are still open (the owner) |
@@ -87,7 +87,7 @@ audit of the cores. The findings are about the plan and the site.
    the token. SPEC [KT-1] now names the linked services and the resolver as requests the user asks for. The library's
    HTTP-free dependencies are split from the binary's by a default feature `cli`.
 
-**Open for the owner:** D3 (the npm scope), D6 (response times and disclosure policy), the Argon2id
+**Open for the owner:** D6 (response times and disclosure policy), the Argon2id
 timing on a mid-range phone (phase 2), the external review, freezing `/v0` as `/v1`, and which Later items are in
 `1.0.0` (phase 6).
 
