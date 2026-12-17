@@ -211,7 +211,7 @@ and side channels on the user's device beyond constant-time comparisons ([IMP-4]
   layer.
 - **AR2: The primary host sees passwords typed into its own client.** The user chooses the primary host; the password
   gives low power; the recovery key is used only in the key tool; the identity can move with one high-power action.
-  *Future:* a signed client that is not served by the host.
+  *Future:* a signed client that is not served by the host, such as the native signer of PLAN.md (Later).
 - **AR3: A stolen recovery key gives control.** The thief can add events, mint instances and retire the identity (which
   is final). A rotated-out key in format version 1 can still fork the log from before the rotation; parties that saw the
   rotation reject that fork, but a party that never saw it may adopt the thief's branch and then keeps it (AR11).
