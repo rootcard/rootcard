@@ -60,13 +60,20 @@ audit of the cores. The findings are about the plan and the site.
   RUSTSEC-2026-0620 is about (0.3.6's changelog asks applications to update). Its CI has no advisory check, so nothing
   reported it. The site's own review (`REVIEW-PLAN.md`, 2026-11-17) has 14 findings and a list of low ones; none is
   fixed yet.
-- Pull request #30 (key tool flows as a library; a desktop key tool considered and not planned) waits for the owner.
+- Pull request #30 (key tool flows as a library; a desktop key tool considered and not planned) waited for the owner;
+  merged since.
 
 **Order of work for agents**, one pull request each:
 1. [x] Tests that name the eight rules above, in both cores where the rule is about the cores (phase 6).
-2. [ ] Site: update to 0.3.6 (fixes the advisory), add a daily advisory check like `advisories.yml`, then the site's
-   REVIEW-PLAN phase 1 (rate limiter lock-out, `X-Forwarded-For`, request bodies) and phase 2.
-3. [ ] After #30 is merged: move the key tool flows into a library target of `rootcard-cli` (Later, first item).
+2. [x] Site: update to 0.3.6 (fixes the advisory), add a daily advisory check like `advisories.yml`, then the site's
+   REVIEW-PLAN phase 1 (rate limiter lock-out, `X-Forwarded-For`, request bodies) and phase 2. Done in site #19, which
+   also fixed the advisories the new check found (SQLite in `libsqlite3-sys`, `serde_json`).
+3. [x] Move the key tool flows into a library target of `rootcard-cli` (from Later, adopted in #30). Done: `src/lib.rs`
+   (`rootcard_cli`) holds [KT-2]–[KT-8] and host resolution ([HST-23]) with HTTP as the `Transport` trait and the time,
+   random bytes and notes in `Env`; password prompts and card saving are callbacks, so the order "save the card, then
+   send" ([CLT-1], [KT-5]) is the library's and is tested in `tests/flows.rs` without a terminal. `main.rs` keeps
+   arguments, prompts, files, `ureq` and printing. No new crate and no new dependency; the library is documented as
+   unstable.
 4. [ ] Then `rootcard link add|remove|check` in the CLI (Later), which needs a decision on the DNS TXT resolver first.
 
 **Open for the owner:** D2 and D3 (names on the registries), D6 (response times and disclosure policy), the Argon2id
@@ -422,12 +429,6 @@ publishing part was first met by `0.1.0` and has held for every release since.
 
 ## Later
 
-- Key tool flows as a library, before the key tool gains commands (links, sign-in): the flows of `rootcard-cli`
-  ([KT-2]–[KT-8]: gathering the newest log, minting and submitting instances, unlocking with the recovery lock, host
-  resolution) are written into `crates/rootcard-cli/src/main.rs` together with the terminal, files and HTTP. Move them
-  into a library target of `rootcard-cli` that takes HTTP, time, random bytes and prompts as parameters, as the core
-  does (AGENTS.md rule 4), so they are tested without a terminal and a later front end reuses them instead of a third
-  copy of the flows. No new published crate and no new dependency
 - Passkeys (WebAuthn PRF) as a lock type. Browsers are the natural place for it; a native client needs a
   platform-specific WebAuthn API per operating system
 - Sign-in at other services (relying parties): the flow, the `rootcard/signin/v1` label and `rootcard signin` in the key

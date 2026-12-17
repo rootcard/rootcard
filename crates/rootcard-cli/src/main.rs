@@ -3,18 +3,18 @@
 
 #![forbid(unsafe_code)]
 
-use rootcard::account::{InstanceMode, new_instance, register, rotate_recovery};
-use rootcard::crypto::{ed25519_sign, sha256};
+use rootcard::account::InstanceMode;
+use rootcard::crypto::sha256;
 use rootcard::encoding::{base64url_encode, hex_decode, hex_encode};
-use rootcard::file::{account_file_name, card_text, export_account, import_account, read_card, recovery_card};
-use rootcard::id::inception;
-use rootcard::json::{Map, Value, canonical, parse_json, parse_limited};
-use rootcard::keys::{KeyType, parse_key};
-use rootcard::log::{Home, LogOrder, LogState, VerifyOptions, compare_logs, retire_event, verify_log};
-use rootcard::messages::{Challenge, fetch_message};
+use rootcard::file::{account_file_name, card_text, import_account, read_card};
+use rootcard::json::{Value, canonical, parse_json, parse_limited};
+use rootcard::log::{LogState, VerifyOptions, verify_log};
 use rootcard::proof::{ProofBy, prove, statement_challenge, verify_proof};
-use rootcard::recovery::{RecoveryKeys, derive_recovery_keys, new_recovery_key};
-use rootcard::vault::{Kdf, NewSlot, Secret, add_slot, check_password, unlock_vault, verify_vault};
+use rootcard::vault::{Kdf, NewSlot, Secret, check_password, unlock_vault};
+use rootcard_cli::{
+    Env, Identity, NewAt, R, Sources, Transport, add_password, code, current_vault, gather, home_url, new_identity,
+    resolve_host, retire, rotate, submit_instance,
+};
 use std::process::ExitCode;
 use zeroize::Zeroizing;
 
@@ -61,27 +61,6 @@ COMMANDS (no recovery key):
 
 Passwords are read from the terminal without echo, or from the environment variable
 ROOTCARD_PASSWORD when set (for scripts). Only enter your recovery key in this tool.";
-
-type R<T> = Result<T, String>;
-
-fn code(e: rootcard::Error) -> String {
-    format!("{} ({})", describe(e), e.code())
-}
-
-fn describe(e: rootcard::Error) -> &'static str {
-    use rootcard::Error::*;
-    match e {
-        WrongRecoveryKey => "this recovery key is not the identity's current one",
-        BadChecksum => "the recovery key has a typo",
-        UnlockFailed => "wrong password or recovery key",
-        WeakPassword => "the password is too weak: at least 12 characters, not the username",
-        Fork => "two versions of the identity's log fork; the primary host's branch must be extended",
-        StaleVersion => "a newer version of the identity exists",
-        NotHome => "this host is not the identity's primary host",
-        AccountRetired => "the identity is retired",
-        _ => "error",
-    }
-}
 
 struct Args {
     rest: Vec<String>,
@@ -165,48 +144,7 @@ fn new_password(username: &str) -> R<Zeroizing<String>> {
 
 // --- HTTP (HOST_PROTOCOL.md) ---
 
-/// The API root of a host: its base URL, checked ([HST-22]), and the version segment of the HTTP binding
-/// (HOST_PROTOCOL.md §1.3, `v0` until 1.0.0). Base URLs (`home.url`, and `url` in signed messages) never include it.
-fn api(base: &str) -> R<String> {
-    rootcard::check_base_url(base).map_err(|_| {
-        format!("{base}: not a host base URL (https://host[:port][/path], no trailing slash and no /v0 at the end)")
-    })?;
-    Ok(format!("{base}/{}", rootcard::API_VERSION))
-}
-
-/// A host address as typed (`--host`, `--from`), made into the base URL to use ([HST-23]). An address with a path is a
-/// base URL already. For a bare origin (`https://example.com`) the host pointer at `<origin>/.well-known/rootcard` is
-/// asked first: a pointer names the host's base URL on that origin (`https://example.com/rootcard`), and without one
-/// (no answer, or not 200; redirects are not followed) the origin itself is the base URL. A pointer that does not
-/// resolve is an error, never a silent fallback.
-fn resolve_host(http: &Http, typed: &str) -> R<String> {
-    api(typed)?;
-    if !rootcard::is_origin(typed) {
-        return Ok(typed.to_string());
-    }
-    let url = format!("{typed}{}", rootcard::WELL_KNOWN_PATH);
-    let Ok(mut res) = http.pointer.get(&url).call() else {
-        return Ok(typed.to_string());
-    };
-    if res.status().as_u16() != 200 {
-        return Ok(typed.to_string());
-    }
-    let limit = rootcard::WELL_KNOWN_LIMIT as u64 + rootcard::WELL_KNOWN_LIMIT as u64 / 4 + 1;
-    let base = res
-        .body_mut()
-        .with_config()
-        .limit(limit)
-        .read_to_vec()
-        .map_err(|e| format!("{url}: {e}"))
-        .and_then(|b| {
-            rootcard::json::parse_limited(&b, rootcard::WELL_KNOWN_LIMIT).map_err(|e| format!("{url}: {}", code(e)))
-        })
-        .and_then(|d| rootcard::well_known_base(typed, &d).map_err(|e| format!("{url}: {}", code(e))))
-        .map_err(|e| format!("{e} (it does not point to a rootcard host on {typed})"))?;
-    eprintln!("{typed}: the host is at {base} ({url})");
-    Ok(base)
-}
-
+/// The key tool's HTTP: `ureq` with rustls, HTTPS only (loopback over HTTP for development hosts).
 struct Http {
     agent: ureq::Agent,
     /// For host pointers ([HST-23]): redirects are not followed.
@@ -225,7 +163,9 @@ impl Http {
             pointer: pointer.into(),
         }
     }
+}
 
+impl Transport for Http {
     fn call(&self, method: &str, url: &str, body: Option<&Value>) -> R<(u16, Value)> {
         if !(url.starts_with("https://") || url.starts_with("http://127.0.0.1") || url.starts_with("http://localhost"))
         {
@@ -256,171 +196,21 @@ impl Http {
         Ok((status, v))
     }
 
-    fn ok(&self, method: &str, url: &str, body: Option<&Value>) -> R<Value> {
-        let (s, v) = self.call(method, url, body)?;
-        if (200..300).contains(&s) {
-            Ok(v)
-        } else {
-            let e = v
-                .as_object()
-                .and_then(|m| m.get("error"))
-                .and_then(Value::as_str)
-                .unwrap_or("unknown")
-                .to_string();
-            Err(match rootcard::Error::from_code(&e) {
-                Some(c) => format!("{url}: {}", code(c)),
-                None => format!("{url}: HTTP {s} {e}"),
-            })
+    fn pointer(&self, url: &str) -> R<Option<Vec<u8>>> {
+        let Ok(mut res) = self.pointer.get(url).call() else {
+            return Ok(None);
+        };
+        if res.status().as_u16() != 200 {
+            return Ok(None);
         }
+        let limit = rootcard::WELL_KNOWN_LIMIT as u64 + rootcard::WELL_KNOWN_LIMIT as u64 / 4 + 1;
+        res.body_mut()
+            .with_config()
+            .limit(limit)
+            .read_to_vec()
+            .map(Some)
+            .map_err(|e| format!("{url}: {e}"))
     }
-}
-
-fn get<'a>(v: &'a Value, k: &str) -> R<&'a Value> {
-    v.as_object()
-        .and_then(|m| m.get(k))
-        .ok_or_else(|| format!("answer without {k}"))
-}
-
-fn obj(pairs: Vec<(&str, Value)>) -> Value {
-    let mut m = Map::new();
-    for (k, v) in pairs {
-        m.insert(k, v);
-    }
-    m.into()
-}
-
-// --- the identity: card, files and hosts ---
-
-struct Identity {
-    card_path: String,
-    keys: RecoveryKeys,
-    key: Zeroizing<[u8; 32]>,
-    log: Vec<Value>,
-    state: LogState,
-    vault: Option<Value>,
-    public: Option<Value>,
-}
-
-fn options(realm: &str) -> VerifyOptions {
-    VerifyOptions::new([realm]).at(now())
-}
-
-/// Keep the newer of `log` and `candidate`; a fork stops the operation ([KT-2], [KT-7]).
-fn consider(log: &mut Vec<Value>, candidate: Vec<Value>, source: &str, opts: &VerifyOptions) -> R<()> {
-    verify_log(&candidate, opts).map_err(|e| format!("{source}: {}", code(e)))?;
-    match compare_logs(log, &candidate).map_err(|e| format!("{source}: {}", code(e)))? {
-        LogOrder::Newer => *log = candidate,
-        LogOrder::Fork => {
-            return Err(format!(
-                "{source} holds a log that forks from the one already found (seq {} vs {}). Extend the branch the \
-                 primary host holds ([KT-7]).",
-                candidate.len() - 1,
-                log.len() - 1
-            ));
-        }
-        _ => {}
-    }
-    Ok(())
-}
-
-/// [KT-2]: the newest log from the card, the account file and the hosts; a fork stops the operation.
-fn gather(args: &Args, http: &Http, extra_hosts: &[String]) -> R<Identity> {
-    let card_path = args.req("--card")?;
-    let card = read_card(&read_json(&card_path)?).map_err(code)?;
-    let opts = options(&card.realm);
-    let mut log = card.log.clone();
-    let mut vault = None;
-    let mut public = None;
-    if let Some(path) = args.opt("--account") {
-        let file = read_json(&path)?;
-        let a = import_account(&file, &opts).map_err(|e| format!("{path}: {}", code(e)))?;
-        if a.state.account != card.account {
-            return Err(format!("{path} is another identity"));
-        }
-        consider(&mut log, a.log.clone(), &path, &opts)?;
-        vault = a.vault.map(|(v, _)| v);
-        public = a.public.map(|(p, _)| p);
-    }
-    let mut hosts: Vec<String> = args
-        .all("--from")
-        .iter()
-        .map(|h| resolve_host(http, h))
-        .collect::<R<_>>()?;
-    hosts.extend_from_slice(extra_hosts);
-    if let Ok(st) = verify_log(&log, &opts)
-        && let Some(i) = &st.instance
-    {
-        hosts.push(i.home.url.clone());
-    }
-    hosts.dedup();
-    for h in &hosts {
-        match http.call("GET", &format!("{}/id/{}/log", api(h)?, card.account), None) {
-            Ok((200, v)) => {
-                let events = get(&v, "events")?.as_array().cloned().unwrap_or_default();
-                consider(&mut log, events, h, &opts)?;
-            }
-            Ok(_) => {}
-            Err(e) => eprintln!("warning: {e}"),
-        }
-    }
-    let state = verify_log(&log, &opts).map_err(code)?;
-    rootcard::log::check_recovery_key(&state, &card.keys.sign_seed).map_err(code)?;
-    Ok(Identity {
-        card_path,
-        keys: card.keys,
-        key: card.key,
-        log,
-        state,
-        vault,
-        public,
-    })
-}
-
-fn home_url(id: &Identity) -> R<String> {
-    id.state.instance.as_ref().map(|i| i.home.url.clone()).ok_or_else(|| {
-        "no instance found: give the account file (--account F) or the primary host (--from URL)".to_string()
-    })
-}
-
-/// The current vault, unlocked with the recovery lock: from the account file if current, else fetched from the primary
-/// host with a recovery-key fetch ([FET-1]).
-fn current_vault(id: &Identity, http: &Http) -> R<(Value, rootcard::vault::Unlocked)> {
-    if let Some(v) = &id.vault
-        && let Ok(u) = unlock_vault(v, &id.state, &Secret::Recovery(&id.keys))
-    {
-        return Ok((v.clone(), u));
-    }
-    let base = home_url(id)?;
-    let account = &id.state.account;
-    let ch = http.ok(
-        "POST",
-        &format!("{}/id/{account}/challenge", api(&base)?),
-        Some(&obj(vec![("purpose", "fetch".into())])),
-    )?;
-    let ch = Challenge::from_value(&ch).map_err(code)?;
-    let sig = ed25519_sign(
-        &id.keys.sign_seed,
-        &fetch_message(account, &ch.host, "recovery", &ch.nonce, &base),
-    );
-    let body = obj(vec![
-        ("lock", "recovery".into()),
-        ("nonce", base64url_encode(&ch.nonce).into()),
-        ("url", base.as_str().into()),
-        ("sig", base64url_encode(&sig).into()),
-    ]);
-    let v = http.ok("POST", &format!("{}/id/{account}/fetch", api(&base)?), Some(&body))?;
-    let vault = get(&v, "vault")?.clone();
-    let u = unlock_vault(&vault, &id.state, &Secret::Recovery(&id.keys)).map_err(code)?;
-    Ok((vault, u))
-}
-
-fn host_home(http: &Http, base: &str) -> R<Home> {
-    let d = http.ok("GET", &format!("{}/host", api(base)?), None)?;
-    let key = parse_key(get(&d, "key")?.as_str().unwrap_or(""), KeyType::Ed25519).map_err(code)?;
-    Ok(Home {
-        key,
-        url: base.to_string(),
-    })
 }
 
 fn report(state: &LogState) {
@@ -439,49 +229,6 @@ fn report(state: &LogState) {
     }
 }
 
-/// Submit a new instance ([HST-5]) and tell the previous primary host ([HST-15]).
-fn submit_instance(
-    http: &Http,
-    id: &Identity,
-    base: &str,
-    mode: InstanceMode<'_>,
-    old: Option<&rootcard::vault::Unlocked>,
-) -> R<()> {
-    let home = host_home(http, base)?;
-    let public = id
-        .public
-        .as_ref()
-        .and_then(|p| rootcard::profile::verify_public(p, &id.state).ok())
-        .map(|p| p.data);
-    let mut rnd = |b: &mut [u8]| random(b);
-    let ni = new_instance(&id.state, &id.keys, old, public.as_ref(), mode, &home, now(), &mut rnd).map_err(code)?;
-    let account = &id.state.account;
-    let body = obj(vec![
-        ("events", Value::Array(id.log.clone())),
-        ("instance", Value::Object(ni.event.clone())),
-        ("vault", ni.vault),
-        ("public", ni.public),
-    ]);
-    http.ok("POST", &format!("{}/id/{account}/instance", api(base)?), Some(&body))?;
-    let log = http.ok("GET", &format!("{}/id/{account}/log", api(base)?), None)?;
-    let events = get(&log, "events")?.as_array().cloned().unwrap_or_default();
-    let st = verify_log(&events, &options(&id.state.realm)).map_err(code)?;
-    if let Some(old_home) = id.state.instance.as_ref().map(|i| i.home.url.clone())
-        && old_home != base
-    {
-        let new = Value::Array(events[id.log.len()..].to_vec());
-        if let Err(e) = http.ok(
-            "POST",
-            &format!("{}/id/{account}/events", api(&old_home)?),
-            Some(&obj(vec![("events", new)])),
-        ) {
-            eprintln!("warning: could not tell the previous primary host: {e}");
-        }
-    }
-    report(&st);
-    Ok(())
-}
-
 /// Write a new identity's recovery card as `<username>-<tag>.card.json` in `dir`.
 fn write_card(dir: &str, username: &str, account: &str, card: &Value) -> R<()> {
     write_json(
@@ -494,61 +241,53 @@ fn slot_label(args: &Args) -> String {
     args.opt("--label").unwrap_or_else(|| "Password".to_string())
 }
 
+/// [KT-2] with the card, the account file and the hosts named on the command line, and `hosts` already resolved.
+fn gather_args(env: &mut Env<'_>, args: &Args, hosts: &[String]) -> R<Identity> {
+    let card_path = args.req("--card")?;
+    let card = read_json(&card_path)?;
+    let account_path = args.opt("--account");
+    let account = account_path.as_deref().map(read_json).transpose()?;
+    let from = args.all("--from");
+    let sources = Sources {
+        card: (&card_path, &card),
+        account: account_path.as_deref().zip(account.as_ref()),
+        from: &from,
+        hosts,
+    };
+    gather(env, &sources)
+}
+
 fn run(cmd: &str, args: &Args) -> R<()> {
     let http = Http::new();
+    let mut rnd = |b: &mut [u8]| random(b);
+    let mut note = |s: &str| eprintln!("{s}");
+    let env = &mut Env {
+        http: &http,
+        now: now(),
+        random: &mut rnd,
+        note: &mut note,
+    };
     match cmd {
         "new" => {
             let realm = args.req("--realm")?;
             let username = args.req("--username")?;
             let dir = args.opt("--dir").unwrap_or_else(|| ".".into());
-            // A recovery key whose signing seed is usable in every browser ([RK-3], [CRY-9]).
-            let rk = new_recovery_key(&realm, &username, &mut |b: &mut [u8]| random(b)).map_err(code)?;
-            let (card, file, state) = match args.opt("--host") {
-                Some(typed) => {
-                    let base = resolve_host(&http, &typed)?;
-                    let home = host_home(&http, &base)?;
-                    let pw = new_password(&username)?;
-                    let mut rnd = |b: &mut [u8]| random(b);
-                    let reg = register(
-                        &rk,
-                        &realm,
-                        &username,
-                        &pw,
-                        &slot_label(args),
-                        &home,
-                        now(),
-                        Kdf::DEFAULT,
-                        &mut rnd,
-                    )
-                    .map_err(code)?;
-                    // The card is saved before anything is sent: once the host has the identity, the card is the
-                    // only copy of its recovery key ([CLT-1], [KT-1]).
-                    write_card(&dir, &username, &reg.account, &reg.card)?;
-                    let body = obj(vec![
-                        ("log", Value::Array(reg.log.clone())),
-                        ("vault", reg.vault.clone()),
-                        ("public", reg.public.clone()),
-                    ]);
-                    http.ok("POST", &format!("{}/id/register", api(&base)?), Some(&body))?;
-                    let log = http.ok("GET", &format!("{}/id/{}/log", api(&base)?, reg.account), None)?;
-                    let events = get(&log, "events")?.as_array().cloned().unwrap_or_default();
-                    let st = verify_log(&events, &options(&realm)).map_err(code)?;
-                    let file = export_account(&st, &events, Some(&reg.public), Some(&reg.vault), None);
-                    (reg.card, file, st)
-                }
-                None => {
-                    let keys = derive_recovery_keys(&rk, &realm, &username);
-                    let inc = inception(&keys, &realm, &username).map_err(code)?;
-                    let log = vec![Value::Object(inc)];
-                    let st = verify_log(&log, &options(&realm)).map_err(code)?;
-                    let card = recovery_card(&realm, &username, &st.account, &rk, None);
-                    write_card(&dir, &username, &st.account, &card)?;
-                    (card, export_account(&st, &log, None, None, None), st)
-                }
+            let label = slot_label(args);
+            let typed = args.opt("--host");
+            let mut ask = |username: &str| new_password(username);
+            let at = match &typed {
+                Some(typed) => NewAt::Host {
+                    typed,
+                    password: &mut ask,
+                    label: &label,
+                },
+                None => NewAt::CardOnly,
             };
-            write_json(&format!("{dir}/{}", account_file_name(&state)), &file)?;
-            println!("{}", card_text(&card).map_err(code)?);
-            report(&state);
+            let mut save = |account: &str, card: &Value| write_card(&dir, &username, account, card);
+            let n = new_identity(env, &realm, &username, at, &mut save)?;
+            write_json(&format!("{dir}/{}", account_file_name(&n.state)), &n.file)?;
+            println!("{}", card_text(&n.card).map_err(code)?);
+            report(&n.state);
             eprintln!("\nKeep the recovery card offline. It is the only way to reset a password or move the identity.");
             Ok(())
         }
@@ -638,13 +377,20 @@ fn run(cmd: &str, args: &Args) -> R<()> {
                     })
                     .unwrap_or_default();
                 let proof = read_json(&args.req("--proof")?)?;
-                let st = verify_proof(&proof, &log, &challenge, &recipient, &options(&realm)).map_err(code)?;
+                let st = verify_proof(
+                    &proof,
+                    &log,
+                    &challenge,
+                    &recipient,
+                    &VerifyOptions::new([realm.as_str()]).at(now()),
+                )
+                .map_err(code)?;
                 println!("valid proof by {}", st.handle);
                 report(&st);
                 return Ok(());
             }
             let proof = if args.opt("--card").is_some() {
-                let id = gather(args, &http, &[])?;
+                let id = gather_args(env, args, &[])?;
                 prove(&id.state, ProofBy::Recovery, &id.keys.sign_seed, &challenge, &recipient).map_err(code)?
             } else {
                 let path = args.req("--account")?;
@@ -656,7 +402,7 @@ fn run(cmd: &str, args: &Args) -> R<()> {
                             .and_then(|m| m.get("realm"))
                             .and_then(Value::as_str)
                             .unwrap_or("");
-                        import_account(&file, &options(realm))
+                        import_account(&file, &VerifyOptions::new([realm]).at(now()))
                     })
                     .map_err(code)?;
                 let (vault, info) = a.vault.ok_or("the account file has no vault")?;
@@ -686,11 +432,11 @@ fn run(cmd: &str, args: &Args) -> R<()> {
             Ok(())
         }
         "restore" | "fresh" => {
-            let base = resolve_host(&http, &args.req("--host")?)?;
-            let id = gather(args, &http, std::slice::from_ref(&base))?;
-            if cmd == "restore" {
-                let (_, u) = current_vault(&id, &http)?;
-                submit_instance(&http, &id, &base, InstanceMode::Restore, Some(&u))
+            let base = resolve_host(env, &args.req("--host")?)?;
+            let id = gather_args(env, args, std::slice::from_ref(&base))?;
+            let st = if cmd == "restore" {
+                let (_, u) = current_vault(env, &id)?;
+                submit_instance(env, &id, &base, InstanceMode::Restore, Some(&u))?
             } else {
                 let pw = new_password(&id.state.username)?;
                 let label = slot_label(args);
@@ -700,14 +446,16 @@ fn run(cmd: &str, args: &Args) -> R<()> {
                     username: &id.state.username,
                     kdf: Kdf::DEFAULT,
                 };
-                submit_instance(&http, &id, &base, InstanceMode::Fresh(slot), None)
-            }
+                submit_instance(env, &id, &base, InstanceMode::Fresh(slot), None)?
+            };
+            report(&st);
+            Ok(())
         }
         "reset-password" | "revoke-password" => {
-            let id = gather(args, &http, &[])?;
+            let id = gather_args(env, args, &[])?;
             let base = home_url(&id)?;
-            let (_, u) = current_vault(&id, &http)?;
-            if cmd == "reset-password" {
+            let (_, u) = current_vault(env, &id)?;
+            let st = if cmd == "reset-password" {
                 let pw = new_password(&id.state.username)?;
                 let label = slot_label(args);
                 let slot = NewSlot {
@@ -716,93 +464,52 @@ fn run(cmd: &str, args: &Args) -> R<()> {
                     username: &id.state.username,
                     kdf: Kdf::DEFAULT,
                 };
-                submit_instance(&http, &id, &base, InstanceMode::Reset(slot), Some(&u))
+                submit_instance(env, &id, &base, InstanceMode::Reset(slot), Some(&u))?
             } else {
                 let drop = args.req("--slot")?;
                 if !u.info.slots.iter().any(|s| s.id == drop) {
                     return Err(format!("no password slot {drop}"));
                 }
-                submit_instance(&http, &id, &base, InstanceMode::Revoke(&[drop.as_str()]), Some(&u))
-            }
+                submit_instance(env, &id, &base, InstanceMode::Revoke(&[drop.as_str()]), Some(&u))?
+            };
+            report(&st);
+            Ok(())
         }
         "add-password" => {
-            let id = gather(args, &http, &[])?;
-            let base = home_url(&id)?;
-            let (vault, u) = current_vault(&id, &http)?;
-            let pw = new_password(&id.state.username)?;
+            let id = gather_args(env, args, &[])?;
+            home_url(&id)?;
             let label = args.req("--label")?;
-            let mut rnd = |b: &mut [u8]| random(b);
-            let slot = NewSlot {
-                label: &label,
-                password: &pw,
-                username: &id.state.username,
-                kdf: Kdf::DEFAULT,
-            };
-            let v = add_slot(&u, &vault, &id.keys, &slot, &mut rnd).map_err(code)?;
-            let info = verify_vault(&v, &id.state).map_err(code)?;
-            http.ok(
-                "PUT",
-                &format!("{}/id/{}/vault", api(&base)?, id.state.account),
-                Some(&obj(vec![("vault", v)])),
-            )?;
+            let pw = new_password(&id.state.username)?;
+            let info = add_password(env, &id, &label, &pw)?;
             for s in &info.slots {
                 println!("password {} ({})", s.label, s.id);
             }
             Ok(())
         }
         "rotate-recovery" => {
-            let id = gather(args, &http, &[])?;
-            let base = home_url(&id)?;
-            let (vault, u) = current_vault(&id, &http)?;
-            let new_key =
-                new_recovery_key(&id.state.realm, &id.state.username, &mut |b: &mut [u8]| random(b)).map_err(code)?;
-            let mut rnd = |b: &mut [u8]| random(b);
-            let rot =
-                rotate_recovery(&id.state, &id.log, &id.keys, &new_key, &vault, &u, now(), &mut rnd).map_err(code)?;
-            // The new card is saved and shown before the rotation is sent: once the host has the event, the old key
-            // no longer signs and the new card is the only copy of the new key ([KT-5]).
+            let id = gather_args(env, args, &[])?;
             let dir = args.opt("--dir").unwrap_or_else(|| ".".into());
-            let path = format!(
-                "{dir}/{}-{}.card.json",
-                id.state.username,
-                &hex_encode(&sha256(new_key.as_ref()))[..8]
-            );
-            write_json(&path, &rot.card)?;
-            println!("{}", card_text(&rot.card).map_err(code)?);
-            let body = obj(vec![
-                ("events", Value::Array(vec![rot.event.clone().into()])),
-                ("vault", rot.vault),
-            ]);
-            if let Err(e) = http.ok(
-                "POST",
-                &format!("{}/id/{}/events", api(&base)?, id.state.account),
-                Some(&body),
-            ) {
-                return Err(format!(
-                    "{e}\nThe rotation may or may not have reached the primary host. Keep both cards: the new card {path} \
-                     and the old card {}. To see which is current, run `rootcard prove --card {path} --from {base} \
-                     --statement '\"check\"' --recipient check`: it changes nothing, and it answers \
-                     wrong_recovery_key if the rotation did not arrive (then the old card is still current).",
-                    id.card_path
-                ));
-            }
-            eprintln!("The new card is {path}. Destroy the old card {}.", id.card_path);
-            let _ = id.key;
+            // The new card is saved and shown before the rotation is sent ([KT-5]).
+            let mut save = |new_key: &[u8; 32], card: &Value| {
+                let path = format!(
+                    "{dir}/{}-{}.card.json",
+                    id.state.username,
+                    &hex_encode(&sha256(new_key))[..8]
+                );
+                write_json(&path, card)?;
+                println!("{}", card_text(card).map_err(code)?);
+                Ok(path)
+            };
+            let path = rotate(env, &id, &mut save)?;
+            eprintln!("The new card is {path}. Destroy the old card {}.", id.card_name);
             Ok(())
         }
         "retire" => {
             if !args.flag("--yes") {
                 return Err("retiring closes the identity forever; add --yes to confirm".into());
             }
-            let id = gather(args, &http, &[])?;
-            let ev = retire_event(&id.state, &id.keys.sign_seed, now()).map_err(code)?;
-            let base = home_url(&id)?;
-            let body = obj(vec![("events", Value::Array(vec![ev.into()]))]);
-            http.ok(
-                "POST",
-                &format!("{}/id/{}/events", api(&base)?, id.state.account),
-                Some(&body),
-            )?;
+            let id = gather_args(env, args, &[])?;
+            retire(env, &id)?;
             println!("{} is retired", id.state.handle);
             Ok(())
         }

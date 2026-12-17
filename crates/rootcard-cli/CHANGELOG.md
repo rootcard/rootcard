@@ -4,6 +4,13 @@ All notable changes to this package are recorded here.
 
 ## Unreleased
 
+- The key tool's flows (gathering the newest log, new identities, instances, passwords, rotation, retirement and host
+  resolution, SPEC [KT-2]–[KT-8] and [HST-23]) move from the binary into a library target, `rootcard_cli`, that takes
+  HTTP (the `Transport` trait), the time and random bytes as parameters. The binary is a front end on it and behaves as
+  before. The library serves the key tool and later front ends; its API is not stable and may change in any release.
+- New tests drive the flows without a terminal or a network (`tests/flows.rs`): the card is saved before a
+  registration or a rotation is sent, nothing is sent when it cannot be saved, and a fork stops `gather`.
+
 ## 0.3.6 - 2026-11-30
 
 No changes.

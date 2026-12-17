@@ -22,7 +22,7 @@ crates.io and an npm package on npmjs, from one monorepo. Security is the produc
 Cargo.toml              workspace
 crates/rootcard         core (pure): json, encoding, crypto, keys, recovery, id, log, vault, profile, links, messages,
                         binding, proof, account, file, testing
-crates/rootcard-cli     the key tool, binary `rootcard`
+crates/rootcard-cli     the key tool: its flows as a library (HTTP, time, randomness passed in), binary `rootcard`
 crates/rootcard-host    host-side helpers: store (challenge and identity stores), http (router), peer
 crates/xtask            vector generation, label registry, repo and release checks, differential test of the JS core
 fuzz                    cargo fuzz targets for parsers, verifiers and the host router (own workspace, not published)
