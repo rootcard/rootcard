@@ -27,6 +27,9 @@ Host addresses are base URLs without the API version (`https://id.example.com` o
 domain (`https://example.com/rootcard`), the tool uses it and says so; otherwise the domain is the base URL (SPEC
 [HST-23]).
 
+The flows behind the commands are also a library (`rootcard_cli`), with HTTP, the time and random bytes passed in. It
+exists for the key tool and its tests; its API is not stable.
+
 ## License
 
 Licensed under either of MIT or Apache-2.0, at your option (`LICENSE-MIT`, `LICENSE-APACHE`).

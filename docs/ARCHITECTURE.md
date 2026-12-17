@@ -13,7 +13,7 @@ How the packages fit together, what runs where, and how a server uses rootcard. 
  spec/SPEC.md ──►│ crates/rootcard        core (Rust)    pure: formats, verification, crypto │
  spec/vectors ──►│ packages/rootcard      core (JS)      the same functions, byte for byte   │
                  │ crates/rootcard-host   host library   storage traits + handlers (Rust)    │
-                 │ crates/rootcard-cli    key tool       binary `rootcard`                   │
+                 │ crates/rootcard-cli    key tool       binary `rootcard`, flows as a lib   │
                  │ packages/rootcard/keytool.html        key tool page, works from file://   │
                  │ crates/xtask           vectors, repo checks, JS/Rust differential test    │
                  │ fuzz/                  fuzz targets: parsers, verifiers, host router      │
